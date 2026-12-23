@@ -135,13 +135,32 @@ Vahan overwrites old counts, so a day that is not saved cannot be fetched again.
 .venv\Scripts\python.exe -m openbb_vahan.collector --data-dir D:\asofdata-archive
 ```
 
-If you set up `.venv` before the collector was added, repeat the `uv pip install` line above first: it needs `pyarrow` and `keyring`.
+If you set up `.venv` before the collector was added, repeat the `uv pip install` line above first: it needs `pyarrow`, `keyring` and `huggingface_hub`.
 
-Use a data folder outside this repo, on a disk that is backed up. The command exits with 1 if any table could not be saved, and 2 if everything was saved but the email failed. What it saves is described in [openbb_vahan/README.md](openbb_vahan/README.md#daily-collector).
+Use a data folder outside this repo, on a disk that is backed up. What it saves is described in [openbb_vahan/README.md](openbb_vahan/README.md#daily-collector).
+
+| Exit code | Meaning |
+|---|---|
+| 0 | All good |
+| 1 | A table could not be saved |
+| 2 | Only the email failed |
+| 3 | Saved on this PC, but the upload failed |
+
+### The copy on Hugging Face
+
+Add `--hf-dataset OWNER/NAME` to copy the archive to a **private** Hugging Face dataset after each run. Without it, nothing is uploaded.
+
+Log in once on each PC that uploads, in your own PowerShell window. Use a fine-grained token that can only read and write that one dataset:
+
+```powershell
+uvx --from huggingface_hub hf auth login
+```
+
+The token is then kept in a plain file in your user folder, so keep it limited to that dataset. Never put it in this repo, a command or a chat.
 
 ### The email after each run
 
-Every run ends by emailing `asofdata@gmail.com` the collection time, the number of tables saved, and the reason for any failure. The email goes out after the data is saved, so an email problem never loses a day. If the PC is off or the run is killed, no email comes, so a missing email also means something is wrong.
+Every run ends by emailing `asofdata@gmail.com` the collection time, the number of tables saved, the reason for any failure, and how the upload went. The email goes out after the data is saved and the upload has been tried, so an email problem never loses a day. If the PC is off or the run is killed, no email comes, so a missing email also means something is wrong.
 
 Set it up once on each PC that runs the collector:
 

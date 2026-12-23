@@ -18,6 +18,7 @@ from openbb_vahan import client, collector, notify
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import DIMENSIONS, IST
 from openbb_vahan.collector import collect, daily_tables, main
+from openbb_vahan.hf_upload import UploadError
 from openbb_vahan.notify import EmailNotSet
 
 NOW = datetime(2026, 12, 13, 16, 22, 5, 123456, tzinfo=IST)
@@ -47,6 +48,19 @@ def outbox(monkeypatch):
     sent = []
     monkeypatch.setattr(notify, "send", sent.append)
     return sent
+
+
+@pytest.fixture(autouse=True)
+def uploads(monkeypatch):
+    """Catch every upload, so no test can start one. Notes how many records were saved by then."""
+    calls = []
+
+    def upload(root, dataset):
+        calls.append((dataset, len(records(root))))
+        return "30 new files sent, all 30 checked"
+
+    monkeypatch.setattr(collector, "upload", upload)
+    return calls
 
 
 @pytest.fixture
@@ -433,3 +447,67 @@ def test_failed_table_outranks_a_failed_email(site, tmp_path, monkeypatch):
     monkeypatch.setattr(collector, "daily_tables", lambda today: [("fuel", 2026)])
     monkeypatch.setattr(collector.time, "sleep", lambda s: None)
     assert main(["--data-dir", str(tmp_path)]) == 1
+
+
+def upload_fails(monkeypatch):
+    def broken(root, dataset):
+        raise UploadError("offline")
+
+    monkeypatch.setattr(collector, "upload", broken)
+
+
+def test_nothing_is_uploaded_unless_asked(any_table, tmp_path, uploads, outbox):
+    assert main(["--data-dir", str(tmp_path)]) == 0
+    assert uploads == []
+    assert "Upload: not set up" in outbox[0].get_content()
+
+
+def test_upload_starts_after_every_table_is_saved(any_table, tmp_path, uploads, outbox, capsys):
+    assert main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"]) == 0
+    assert uploads == [("someone/archive", 10)]
+    assert "Upload: 30 new files sent, all 30 checked" in outbox[0].get_content()
+    assert "Upload: 30 new files sent, all 30 checked" in capsys.readouterr().out
+
+
+def test_failed_upload_keeps_the_data_and_is_reported(any_table, tmp_path, monkeypatch, outbox, capsys):
+    upload_fails(monkeypatch)
+    assert main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"]) == 3
+    assert len(records(tmp_path)) == 10
+    [mail] = outbox
+    assert mail["Subject"].startswith("Vahan collector UPLOAD FAILED: 10 of 10")
+    assert "UPLOAD FAILED: offline" in capsys.readouterr().err
+
+
+def test_failed_upload_outranks_a_failed_email(any_table, tmp_path, monkeypatch):
+    def broken(mail):
+        raise OSError("no internet")
+
+    upload_fails(monkeypatch)
+    monkeypatch.setattr(notify, "send", broken)
+    assert main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"]) == 3
+
+
+def test_failed_table_outranks_a_failed_upload(site, tmp_path, monkeypatch):
+    upload_fails(monkeypatch)
+    monkeypatch.setattr(collector, "daily_tables", lambda today: [("fuel", 2026)])
+    monkeypatch.setattr(collector.time, "sleep", lambda s: None)
+    assert main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"]) == 1
+
+
+def test_run_stopped_by_a_storage_problem_still_uploads_what_was_saved(
+    any_table, tmp_path, monkeypatch, uploads, outbox
+):
+    real = collector.save_raw
+    saved = []
+
+    def fills_up(root, content):
+        if saved:
+            raise OSError("disk full")
+        saved.append(content)
+        return real(root, content)
+
+    monkeypatch.setattr(collector, "save_raw", fills_up)
+    with pytest.raises(OSError, match="disk full"):
+        main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"])
+    assert uploads == [("someone/archive", 1)]
+    assert "Upload: 30 new files sent" in outbox[0].get_content()

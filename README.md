@@ -166,6 +166,7 @@ It shows the collector's archive by NSE sector. Run the collector at least once 
 
 Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added, repeat the `uv pip install` line above first.
 
+- **Workbench:** one screen where every panel follows the sector or company you pick. Fuel and vehicle names are grouped into plain families here; Market mix keeps Vahan's exact names.
 - **Replay:** move the slider to see only what was known at an earlier collection.
 - **What changed:** compares two collections, including late changes to finished months.
 - **Proof:** each number shows when we knew it and the fingerprint of its original file, and can check that file again.

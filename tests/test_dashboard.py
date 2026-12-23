@@ -112,6 +112,7 @@ def test_damaged_archive_is_reported(site, root):
 @pytest.mark.parametrize(
     ("path", "kind"), [("/", "text/html"), ("/app.js", "javascript"), ("/charts.js", "javascript"), ("/dom.js", "javascript"),
                        ("/logic.js", "javascript"),
+                       ("/desk.js", "javascript"), ("/pieces.js", "javascript"),
                        ("/style.css", "text/css")]
 )
 def test_page_and_its_files_are_served(site, path, kind):

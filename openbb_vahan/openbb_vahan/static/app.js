@@ -1,16 +1,22 @@
-import { growthBars, lineChart, rankedBars, sparkline } from './charts.js'
-import { change, h } from './dom.js'
-import {
-  dayName, monthName, number, percent, runStatus, shortDay, shortMonth, signed, sortCompanies, time, YEAR, yearBefore, yearLines,
-} from './logic.js'
+import { lineChart, rankedBars } from './charts.js'
+import { drawDesk, twoYears } from './desk.js'
+import { h } from './dom.js'
+import { dayName, monthName, number, percent, runStatus, shortDay, shortMonth, signed, time, YEAR } from './logic.js'
+import { change, checkBadge, choices, empty, get, heading, note, options, panel, proof, table, tile } from './pieces.js'
 
-const VIEWS = { overview: 'Overview', company: 'Company', changes: 'What changed', mix: 'Market mix', health: 'Data health' }
+const VIEWS = { desk: 'Workbench', company: 'Company', changes: 'What changed', mix: 'Market mix', health: 'Data health' }
 const MIXES = { fuel: 'Fuel', vehicle_category: 'Vehicle category', vehicle_class: 'Vehicle class', norms: 'Emission norms' }
 const LINES = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)']
-const REPLAY_MS = 1400
+const SHORT_SECTORS = { 'Automobile and Auto Components': 'Autos' }
+const SPEEDS = { 1: '1×', 2: '2×', 5: '5×' }
+const REPLAY_MS = 1600
+const WATCH = '★'
 
 const $ = (id) => document.getElementById(id)
-const state = { runs: [], at: 0, view: 'overview', symbol: 'MARUTI', mix: 'fuel', month: null, since: 0, sort: 'value', playing: null }
+const state = {
+  runs: [], at: 0, view: 'desk', sector: '', symbol: '', month: null, mix: 'fuel', since: 0, playing: null, speed: 1,
+  desk: { sort: 'value', metric: 'value', mix: 'fuel', moves: 'pace' },
+}
 let drawing = 0
 
 const store = {
@@ -21,100 +27,37 @@ const store = {
     try { localStorage.setItem(`asofdata-${key}`, JSON.stringify(value)) } catch { /* private window: not kept */ }
   },
 }
-let starred = new Set(store.read('starred', []))
-
-async function get(path, params = {}) {
-  const reply = await fetch(`/api/${path}?${new URLSearchParams(params)}`)
-  const body = await reply.json().catch(() => ({}))
-  if (!reply.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `the server answered ${reply.status}`)
-  return body
-}
+const starred = new Set(store.read('starred', []))
 
 const asOf = () => state.runs[state.at].as_of
 const isLatest = () => state.at === state.runs.length - 1
-
-// ---- Pieces -------------------------------------------------------------------------------------
-
-const tile = (label, value, ...more) => h('div', { class: 'tile' }, h('small', {}, label), h('strong', {}, value), ...more)
-const panel = (title, ...content) => h('section', { class: 'panel' }, h('h2', {}, title), ...content)
-const note = (...text) => h('p', { class: 'note' }, ...text)
-const empty = (text) => h('p', { class: 'empty' }, text)
-const checkBadge = () => h('span', { class: 'badge warn', title: 'Not every Vahan name behind this company is fully checked' }, '! match to check')
-const heading = (title, sub, ...side) => h('div', { class: 'title' }, h('div', {}, h('h1', {}, title), h('div', { class: 'sub' }, sub)), ...side)
-
-const table = (columns, rows) => h('div', { class: 'scroll' }, h('table', {},
-  h('thead', {}, h('tr', {}, columns.map(([label, kind]) => h('th', { class: kind }, label)))), h('tbody', {}, rows)))
-
-const choices = (options, picked, onpick) => h('div', { class: 'choices' }, Object.entries(options).map(([key, label]) =>
-  h('button', { type: 'button', 'aria-pressed': String(key === picked), onclick: () => onpick(key) }, label)))
+const biggest = (overview) => overview.sectors.flatMap((s) => s.companies).reduce((top, c) => ((c.value ?? 0) > (top.value ?? 0) ? c : top)).symbol
 
 // ---- Views --------------------------------------------------------------------------------------
 
-const SORTS = {
-  symbol: ['Company', ''], value: ['Registered', 'num'], month_on_month: ['On month', 'num'], year_on_year: ['On year', 'num'],
-  share: ['Share of India', 'num'], month_to_date: ['This month so far', 'num'],
-}
+const set = (key) => (value) => go({ desk: { ...state.desk, [key]: value } })
+const actions = () => ({
+  ...state.desk, starred,
+  onsort: set('sort'), onmetric: set('metric'), onmix: set('mix'), onmoves: set('moves'),
+  onpick: (symbol) => go({ symbol: symbol === state.symbol ? '' : symbol }), onclear: () => go({ symbol: '' }),
+  onopen: () => openCompany(state.symbol),
+  onstar: (symbol) => {
+    if (!starred.delete(symbol)) starred.add(symbol)
+    store.write('starred', [...starred])
+    go({ sector: starred.size || state.sector !== WATCH ? state.sector : '' })
+  },
+})
 
-function companyTable(companies) {
-  const head = Object.entries(SORTS).map(([id, [label, kind]]) => [h('button', {
-    type: 'button', onclick: () => go({ sort: id }),
-  }, label + (state.sort === id ? ' ↓' : '')), kind])
-  return table([...head, ['Trend', ''], ['', '']], sortCompanies(companies, state.sort).map((c) => h('tr', { class: 'link', onclick: () => openCompany(c.symbol) },
-    h('td', {}, h('button', { type: 'button', class: 'linkish' }, c.symbol), ' ', h('span', { class: 'sub' }, c.name)),
-    h('td', { class: 'num' }, number(c.value)), h('td', { class: 'num' }, change(c.month_on_month)),
-    h('td', { class: 'num' }, change(c.year_on_year)), h('td', { class: 'num' }, percent(c.share, 2)),
-    h('td', { class: 'num' }, number(c.month_to_date)), h('td', {}, sparkline(c.trend)),
-    h('td', {}, c.needs_check && checkBadge()))))
-}
-
-function drawOverview(view) {
-  const companies = view.sectors.flatMap((sector) => sector.companies)
-  const covered = companies.reduce((sum, c) => sum + (c.value ?? 0), 0)
-  const growth = companies.filter((c) => c.year_on_year != null).sort((a, b) => b.year_on_year - a.year_on_year)
-  return [
-    heading(`${monthName(view.month)} registrations`, `Last finished month · collected ${time(view.known_at)}`),
-    h('div', { class: 'tiles' },
-      tile('All vehicles registered in India', number(view.total)),
-      tile('From the listed companies here', percent(covered / view.total), h('small', {}, `${companies.length} companies, ${number(covered)} vehicles`)),
-      view.sectors.map((sector) => tile(sector.name, number(sector.value), change(sector.year_on_year), ' on year · ', change(sector.month_on_month), ' on month'))),
-    h('div', { class: 'split' }, view.sectors.map((sector) => panel(`${sector.name}: registrations by month`,
-      lineChart({ labels: YEAR, series: twoYears(sector.months, (m) => m.value), exact: number, height: 210, label: `${sector.name}, registrations by month` })))),
-    view.sectors.map((sector) => panel(`${sector.name} · ${sector.companies.length} companies`, companyTable(sector.companies))),
-    growth.length > 0 && panel(`Growth against ${monthName(yearBefore(view.month))}`, growthBars(growth.map((c) => ({
-      name: c.symbol, value: c.year_on_year, text: signed(c.year_on_year), title: `${c.name}: ${number(c.value)}`, onclick: () => openCompany(c.symbol),
-    }))), note('Last year’s month has had a year of late entries and this one has not, so growth reads slightly low at first.')),
-    note('Counts cover every vehicle a company registers, from scooters to tractors, so compare a company with its own past before comparing it with others. Sectors are NSE’s, as checked on 23 Dec 2026.'),
-  ]
-}
-
-const twoYears = (months, pick) => yearLines(months, pick).map((line, i, lines) => ({
-  ...line, color: i === lines.length - 1 ? 'var(--series-1)' : 'var(--last-year)',
-}))
-
-function proofPanel(month) {
-  const { snapshot } = month
-  const result = h('div', { hidden: true })
-  const say = (kind, text) => {
-    result.className = `result ${kind}`
-    result.textContent = text
-    result.hidden = false
-  }
-  const verify = async () => {
-    try {
-      const { matches, computed } = await get('verify', { snapshot_id: snapshot.id })
-      if (matches) say('good', '✓ Match. The original file is unchanged since we recorded its fingerprint.')
-      else say('bad', computed ? '✕ No match. The original file has been changed.' : '✕ The original file is missing.')
-    } catch (error) {
-      say('bad', `✕ Could not check: ${error.message}`)
-    }
-  }
-  return panel(`Proof for ${monthName(month.month)}`,
-    h('dl', { class: 'proof' },
-      h('dt', {}, 'Number'), h('dd', {}, h('b', {}, number(month.value)), month.complete ? '' : ' so far; the month was not over'),
-      h('dt', {}, 'We knew it at'), h('dd', {}, time(snapshot.known_at)),
-      h('dt', {}, 'Original file'), h('dd', {}, h('code', {}, snapshot.sha256))),
-    h('button', { type: 'button', onclick: verify }, 'Verify this number’s file'), result,
-    note('This fingerprints Vahan’s original file on this PC again. It does not yet carry an outside timestamp.'))
+async function loadDesk(overview) {
+  const mix = (dimension) => get('breakdown', { dimension, as_of: asOf() }).catch((error) => ({ error: error.message }))
+  const [page, fuel, vehicles, moved] = await Promise.all([
+    get('company', { symbol: state.symbol || biggest(overview), as_of: asOf() }), mix('fuel'), mix('vehicle_category'),
+    state.at > 0 ? get('compare', { start: state.runs[state.at - 1].as_of, end: asOf() }) : null,
+  ])
+  return drawDesk({
+    overview, page, sector: state.sector, watch: state.sector === WATCH, symbol: state.symbol, moved,
+    mixes: { fuel, vehicle_category: vehicles }, actions: actions(),
+  })
 }
 
 function drawCompany(page, revisions) {
@@ -140,7 +83,7 @@ function drawCompany(page, revisions) {
         revisions.length < 2 ? empty('Needs at least two collections. Each daily run adds a point.')
           : [lineChart({ labels: revisions.map((r) => shortDay(r.known_at)), series: [{ name: 'Count we held', color: 'var(--series-1)', values }], exact: number, format: (v) => number(Math.round(v)), fromZero: false, step: true, label: 'Value by collection time' }),
             note(`${moved === 0 ? 'No change' : `${moved > 0 ? '+' : ''}${number(moved)} (${signed(moved / values[0], 2)})`} between the first and last collection. The scale does not start at zero.`)]),
-      proofPanel(month)),
+      panel(`Proof for ${monthName(month.month)}`, proof(month), note('This fingerprints Vahan’s original file on this PC again. It does not yet carry an outside timestamp.'))),
     panel(`Vahan names counted for ${page.symbol} in ${monthName(state.month)}`, table([['Vahan name', ''], ['Registered', 'num'], ['Link', ''], ['Checked', ''], ['Note', '']],
       month.makers.map((m) => h('tr', {}, h('td', {}, m.maker), h('td', { class: 'num' }, number(m.value)), h('td', {}, m.relation.replace('_', ' ')),
         h('td', {}, m.verified === 'yes' ? 'yes' : h('span', { class: 'badge warn' }, `! ${m.verified}`)), h('td', { class: 'wrap' }, m.note))))),
@@ -198,11 +141,12 @@ function drawHealth() {
 }
 
 const LOADERS = {
-  overview: async (overview) => drawOverview(overview),
-  company: async () => {
-    const page = await get('company', { symbol: state.symbol, as_of: asOf() })
+  desk: loadDesk,
+  company: async (overview) => {
+    const symbol = state.symbol || biggest(overview)
+    const page = await get('company', { symbol, as_of: asOf() })
     if (!page.months.some((m) => m.month === state.month)) state.month = page.month
-    return drawCompany(page, await get('revisions', { symbol: state.symbol, month: state.month, as_of: asOf() }))
+    return drawCompany(page, await get('revisions', { symbol, month: state.month, as_of: asOf() }))
   },
   changes: async () => {
     if (state.at === 0) return [heading('What changed between two collections', ''), empty('Needs an earlier collection to compare with. Each daily run adds one.')]
@@ -213,34 +157,35 @@ const LOADERS = {
   health: async () => drawHealth(),
 }
 
-// ---- Page ---------------------------------------------------------------------------------------
+// ---- Frame --------------------------------------------------------------------------------------
 
-function drawRail(view) {
-  const line = (c) => h('div', { class: 'row' },
-    h('button', { type: 'button', class: 'pick', title: c.name, 'aria-current': state.view === 'company' && c.symbol === state.symbol && 'true', onclick: () => openCompany(c.symbol) }, c.symbol, change(c.year_on_year)),
-    h('button', { type: 'button', class: 'star', 'aria-pressed': String(starred.has(c.symbol)), 'aria-label': `Watch ${c.symbol}`, onclick: () => {
-      if (!starred.delete(c.symbol)) starred.add(c.symbol)
-      store.write('starred', [...starred])
-      drawRail(view)
-    } }, starred.has(c.symbol) ? '★' : '☆'))
-  const watched = view.sectors.flatMap((sector) => sector.companies).filter((c) => starred.has(c.symbol))
-  $('rail').replaceChildren(...[watched.length > 0 && ['Watchlist', watched], ...view.sectors.map((sector) => [sector.name, sector.companies])]
-    .filter(Boolean).flatMap(([name, companies]) => [h('h2', {}, name, h('small', {}, 'on year')), ...companies.map(line)]))
+function drawFocus(overview) {
+  const sectors = Object.fromEntries(overview.sectors.map((s) => [s.name, SHORT_SECTORS[s.name] ?? s.name]))
+  $('focus').hidden = state.view !== 'desk'
+  $('focus').replaceChildren(...options({ '': 'All India', ...sectors, ...(starred.size && { [WATCH]: `${WATCH} Watchlist` }) }, state.sector, (sector) => go({ sector, symbol: '' })))
+  $('company').hidden = !['desk', 'company'].includes(state.view)
+  $('company').replaceChildren(h('option', { value: '' }, 'Pick a company…'), ...overview.sectors.map((s) => h('optgroup', { label: s.name },
+    s.companies.map((c) => h('option', { value: c.symbol, selected: c.symbol === state.symbol }, `${c.symbol} · ${c.name}`)))))
 }
 
 function drawFrame() {
   const run = state.runs[state.at]
   $('tabs').replaceChildren(...Object.entries(VIEWS).map(([id, label]) => h('button', { type: 'button', 'aria-current': id === state.view && 'page', onclick: () => go({ view: id }) }, label)))
-  $('when').textContent = time(run.as_of)
+  $('when').textContent = `Known on ${time(run.as_of)}${isLatest() ? ' · latest' : ''}`
+  $('from').textContent = shortDay(state.runs[0].as_of)
+  $('to').textContent = shortDay(state.runs.at(-1).as_of)
   $('slider').max = state.runs.length - 1
   $('slider').value = state.at
   $('slider').setAttribute('aria-valuetext', time(run.as_of))
   $('slider').disabled = $('play').disabled = state.runs.length < 2
+  $('first').disabled = $('back').disabled = state.at === 0
+  $('next').disabled = isLatest()
   $('play').textContent = state.playing ? '❚❚ Pause' : '▶ Replay'
-  $('latest').hidden = isLatest()
+  $('speed').replaceChildren(...options(SPEEDS, state.speed, (speed) => { state.speed = Number(speed); drawFrame() }))
   document.querySelector('.replay').classList.toggle('past', !isLatest())
   const { ok, text } = runStatus(run)
-  $('quality').textContent = `${ok ? '✓' : '!'} ${text} · collection ${state.at + 1} of ${state.runs.length}`
+  const status = { Collection: `${state.at + 1} of ${state.runs.length}`, Tables: `${ok ? '✓' : '!'} ${text.replace(' tables', '')}`, Source: 'VAHAN, public' }
+  $('status').replaceChildren(...Object.entries(status).map(([name, value]) => h('div', {}, h('dt', {}, name), h('dd', { class: name === 'Tables' && (ok ? 'good' : 'warn') }, value))))
   $('export').href = `/api/export.csv?${new URLSearchParams({ as_of: run.as_of })}`
 }
 
@@ -256,13 +201,14 @@ async function draw() {
     content = [empty(`Could not show this: ${error.message}`)]
   }
   if (mine !== drawing) return // a newer choice was made while this one loaded
-  if (overview) drawRail(overview)
+  if (overview) drawFocus(overview)
+  $('main').className = state.view === 'desk' ? 'full' : ''
   $('main').replaceChildren(...content.flat().filter(Boolean))
 }
 
 function go(next) {
   Object.assign(state, next)
-  const address = new URLSearchParams({ view: state.view, symbol: state.symbol, mix: state.mix })
+  const address = new URLSearchParams({ view: state.view, sector: state.sector, symbol: state.symbol, mix: state.mix })
   if (!isLatest()) address.set('as_of', asOf())
   history.replaceState(null, '', `#${address}`)
   return draw()
@@ -291,9 +237,9 @@ function play() {
       return
     }
     await go({ at: state.at + 1 }) // wait for the full picture before moving on
-    if (state.playing) state.playing = setTimeout(next, REPLAY_MS)
+    if (state.playing) state.playing = setTimeout(next, REPLAY_MS / state.speed)
   }
-  state.playing = setTimeout(next, REPLAY_MS)
+  state.playing = setTimeout(next, REPLAY_MS / state.speed)
   go({ at: isLatest() ? 0 : state.at })
 }
 
@@ -303,10 +249,14 @@ function setTheme(theme) {
 }
 
 async function start() {
-  setTheme(store.read('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'))
+  setTheme(store.read('theme', 'dark'))
   $('theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark')
   $('play').onclick = play
-  $('latest').onclick = () => { stop(); go({ at: state.runs.length - 1 }) }
+  const jump = (at) => () => { stop(); go({ at: Math.max(0, Math.min(state.runs.length - 1, at())) }) }
+  $('first').onclick = jump(() => 0)
+  $('back').onclick = jump(() => state.at - 1)
+  $('next').onclick = jump(() => state.at + 1)
+  $('company').onchange = (event) => go({ symbol: event.target.value })
   $('slider').oninput = (event) => { stop(); go({ at: Number(event.target.value) }) }
   try {
     state.runs = await get('runs')
@@ -322,8 +272,9 @@ async function start() {
   const saved = state.runs.findIndex((run) => run.as_of === address.get('as_of'))
   go({
     at: saved < 0 ? state.runs.length - 1 : saved,
-    view: address.get('view') in VIEWS ? address.get('view') : 'overview',
-    symbol: address.get('symbol') || state.symbol,
+    view: address.get('view') in VIEWS ? address.get('view') : 'desk',
+    sector: address.get('sector') === WATCH && !starred.size ? '' : address.get('sector') ?? '',
+    symbol: address.get('symbol') ?? '',
     mix: address.get('mix') in MIXES ? address.get('mix') : state.mix,
   })
 }

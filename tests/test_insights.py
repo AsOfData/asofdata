@@ -220,6 +220,14 @@ def test_runs_report_what_was_saved_and_what_failed(root):
     assert "fuel 2026" in second["failures"][0]
 
 
+def test_overview_has_all_india_by_month(root):
+    """Every maker counts here, not only the listed companies."""
+    view = Archive(root).overview(at(14))
+    months = {m["month"]: m for m in view["months"]}
+    assert months[view["month"]] == {"month": view["month"], "value": view["total"], "complete": True}
+    assert months[view["open_month"]]["complete"] is False
+
+
 def test_run_that_stopped_early_names_the_tables_it_never_tried(root):
     """A killed collector leaves no failure behind, so the gap itself has to show."""
     missing = Archive(root).runs()[0]["missing"]

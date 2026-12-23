@@ -209,6 +209,7 @@ class Archive:
             "month": known.month,
             "open_month": known.open_month,
             "total": known.total(known.month),
+            "months": [{"month": m, "value": known.total(m), "complete": known.complete[m]} for m in known.months],
             "sectors": sorted(sectors, key=lambda s: s["value"] or 0, reverse=True),
         }
 

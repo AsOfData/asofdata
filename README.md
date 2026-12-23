@@ -166,13 +166,23 @@ It shows the collector's archive by NSE sector. Run the collector at least once 
 
 Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added, repeat the `uv pip install` line above first.
 
-- **Workbench:** one screen where every panel follows the sector or company you pick. Fuel and vehicle names are grouped into plain families here; Market mix keeps Vahan's exact names.
+- **Feeds:** every feed we collect, with search by name, category, source or company. Vahan is the first.
+- **Workbench:** one screen where every panel follows the sector, company, month and period you pick. Compare any two on one scale, and save views to come back to. **How to read this** explains each panel and lists the keys.
+- **Market mix:** the source's exact names. The Workbench joins them into plain families.
 - **Replay:** move the slider to see only what was known at an earlier collection.
 - **What changed:** compares two collections, including late changes to finished months.
 - **Proof:** each number shows when we knew it and the fingerprint of its original file, and can check that file again.
 - **Export CSV:** every row carries its time and fingerprint.
 
 It only reads the archive, only answers on this PC, and loads nothing from the internet. It has no login, so do not put it on a network.
+
+**Adding a feed.** The page has nothing about Vahan in its code. To add another feed:
+
+1. Save its tables in the archive under its own id, in the same layout.
+2. Put its wording, unit and breakdowns in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`.
+3. Add it to `FEEDS` in `feeds.py`, and its companies to `sector_map.csv`.
+
+A feed must hold monthly amounts that add up, such as registrations or passengers. Prices, rates, and daily or quarterly feeds are not supported yet.
 
 ## Run the first dashboard
 

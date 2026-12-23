@@ -1,9 +1,10 @@
 import { change, h } from './dom.js'
+import { feed } from './feed.js'
 import { monthName, number, time } from './logic.js'
 
 // Parts shared by the workbench and the detail pages.
 export async function get(path, params = {}) {
-  const reply = await fetch(`/api/${path}?${new URLSearchParams(params)}`)
+  const reply = await fetch(`/api/${path}?${new URLSearchParams({ ...(feed && { feed: feed.id }), ...params })}`)
   const body = await reply.json().catch(() => ({}))
   if (!reply.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `the server answered ${reply.status}`)
   return body
@@ -13,7 +14,7 @@ export const tile = (label, value, ...more) => h('div', { class: 'tile' }, h('sm
 export const panel = (title, ...content) => h('section', { class: 'panel' }, h('h2', {}, title), ...content)
 export const note = (...text) => h('p', { class: 'note' }, ...text)
 export const empty = (text) => h('p', { class: 'empty' }, text)
-export const checkBadge = () => h('span', { class: 'badge warn', title: 'Not every Vahan name behind this company is fully checked' }, '! match to check')
+export const checkBadge = () => h('span', { class: 'badge warn', title: 'Not every source name behind this company is fully checked' }, '! match to check')
 export const heading = (title, sub, ...side) => h('div', { class: 'title' }, h('div', {}, h('h1', {}, title), h('div', { class: 'sub' }, sub)), ...side)
 
 export const table = (columns, rows) => h('div', { class: 'scroll' }, h('table', {},

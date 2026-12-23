@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import zipfile
 from datetime import date, datetime
 
 import openpyxl
@@ -207,6 +208,18 @@ def test_unreadable_export_is_kept_but_makes_no_rows(site, tmp_path):
     assert result["sha256"] == hashlib.sha256(site.export).hexdigest()
     assert [p.read_bytes() for p in raw_files(tmp_path)] == [site.export]
     assert table_rows(tmp_path) == []
+
+
+def test_excel_file_without_a_workbook_does_not_stop_the_next(site, tmp_path):
+    """openpyxl raises OSError for it, which must not pass for a problem with our disk."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("[Content_Types].xml",
+                   '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+    site.export = out.getvalue()
+    results = collect(tmp_path, [("fuel", 2026), ("maker", 2026)], attempts=1)
+    assert ["export is damaged or incomplete" in r["error"] for r in results] == [True, True]
+    assert len(records(tmp_path)) == 2
 
 
 def test_table_for_the_wrong_year_makes_no_rows(site, tmp_path):

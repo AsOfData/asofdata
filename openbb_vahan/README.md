@@ -51,13 +51,32 @@ A read stops with a clear error, instead of returning partial data, if the page 
 | Folder | What it holds |
 |---|---|
 | `raw/` | The exact Excel export, in a file named by its SHA-256. Saved before it is read, so a layout change does not lose the day |
-| `table/` | One Parquet file per saved table: `source`, `metric`, `dimension`, `state`, `entity`, `period`, `value`, `known_at`, `source_hash` |
+| `table/` | One Parquet file per saved table. Columns are listed below |
 | `captures/` | One JSON record per attempt, failures included |
 
 - Files are only added. The code never changes or replaces one.
-- `known_at` is when the export arrived, in IST.
 - A failed table is tried three times, 30 seconds apart. The others still run, and the command exits with 1.
-- Each Parquet file is a full copy of its table. To see the data as of a time, take the latest file at or before that time for each `dimension` and year. Do not pick the latest row per `entity`: that would bring back names Vahan has since removed.
+- Each Parquet file is a full copy of its table. To see the data as of a time, take the latest `snapshot_id` with `known_at` at or before that time, for each `dimension` and year. Do not pick the latest row per `entity`: that would bring back names Vahan has since removed.
+
+### Columns
+
+| Column | Meaning |
+|---|---|
+| `source`, `metric` | `vahan`, `registrations` |
+| `dimension`, `entity` | The breakdown, and the name exactly as Vahan gives it (extra spaces removed) |
+| `state` | `ALL` for all India |
+| `period_start`, `period_end` | First and last day of the month, both included |
+| `frequency` | `M` for monthly |
+| `is_period_complete` | Whether the month was over when we asked. Not a promise that the count is final: late entries still raise finished months |
+| `value`, `unit` | The count, in `vehicles` |
+| `known_at` | When the export arrived, as an exact time in IST |
+| `source_hash` | SHA-256 of the raw export, which is also its file name in `raw/` |
+| `snapshot_id` | One attempt at one table. Its Parquet file and its record in `captures/` have the same name |
+| `schema_version` | Raised whenever the columns or their meaning change |
+
+The design follows [FRED/ALFRED](https://fred.stlouisfed.org/docs/api/fred/realtime_period.html), which keeps each value with the dates it was current. It differs in four ways: `known_at` is an exact time, not a date; the period has an explicit end; unfinished months are marked; and each row leads back to its source file.
+
+Rows carry no stock symbols or ISINs. Those change with mergers and renames, so they belong in a separate, dated company table.
 
 ## Known gaps (next work)
 

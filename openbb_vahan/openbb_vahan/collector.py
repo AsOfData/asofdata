@@ -11,6 +11,7 @@ Files are only added, never changed. Run it with: python -m openbb_vahan.collect
 from __future__ import annotations
 
 import argparse
+import calendar
 import io
 import json
 import sys
@@ -37,6 +38,7 @@ from openbb_vahan.client import (
 
 SOURCE = "vahan"
 STATE = "ALL"
+SCHEMA_VERSION = 1  # raise this whenever the columns or their meaning change
 
 SCHEMA = pa.schema([
     ("source", pa.string()),
@@ -44,10 +46,16 @@ SCHEMA = pa.schema([
     ("dimension", pa.string()),
     ("state", pa.string()),
     ("entity", pa.string()),
-    ("period", pa.date32()),
+    ("period_start", pa.date32()),
+    ("period_end", pa.date32()),  # the last day itself, not the day after
+    ("frequency", pa.string()),
+    ("is_period_complete", pa.bool_()),
     ("value", pa.int64()),
+    ("unit", pa.string()),
     ("known_at", pa.timestamp("us", tz="+05:30")),
     ("source_hash", pa.string()),
+    ("snapshot_id", pa.string()),
+    ("schema_version", pa.int32()),
 ])
 
 
@@ -66,7 +74,8 @@ def _check_table(table: VahanTable) -> None:
         raise VahanError("table is empty, which is normal only in January of its year")
 
 
-def _to_rows(table: VahanTable, known_at: datetime, source_hash: str) -> list[dict[str, Any]]:
+def _to_rows(table: VahanTable, known_at: datetime, source_hash: str,
+             snapshot_id: str) -> list[dict[str, Any]]:
     """One row per count, leaving out months that had not started when we asked."""
     asked = table.fetched_at
     rows = []
@@ -74,18 +83,31 @@ def _to_rows(table: VahanTable, known_at: datetime, source_hash: str) -> list[di
         month = MONTHS.index(cell["month"]) + 1
         if (table.year, month) > (asked.year, asked.month):
             continue
+        last_day = calendar.monthrange(table.year, month)[1]
         rows.append({
             "source": SOURCE,
             "metric": "registrations",
             "dimension": table.dimension,
             "state": STATE,
             "entity": cell["name"],
-            "period": date(table.year, month, 1),
+            "period_start": date(table.year, month, 1),
+            "period_end": date(table.year, month, last_day),
+            "frequency": "M",
+            # Judged by when we asked: Vahan may have counted before a midnight that passed since.
+            "is_period_complete": (table.year, month) < (asked.year, asked.month),
             "value": cell["value"],
+            "unit": "vehicles",
             "known_at": known_at,
             "source_hash": source_hash,
+            "snapshot_id": snapshot_id,
+            "schema_version": SCHEMA_VERSION,
         })
     return rows
+
+
+def _snapshot_id(known_at: datetime, dimension: str, year: int, attempt: int) -> str:
+    """Names one attempt at one table. Its Parquet file and its record are called this too."""
+    return f"{SOURCE}-{known_at:%Y%m%dT%H%M%S%f}-{dimension}-{year}-{STATE}-try{attempt}"
 
 
 def _to_parquet(rows: list[dict[str, Any]]) -> bytes:
@@ -107,7 +129,8 @@ def _capture(root: Path, dimension: str, year: int, attempt: int) -> dict[str, A
     try:
         table = fetch_month_wise(dimension, year, on_export=keep)
         _check_table(table)
-        rows = _to_rows(table, arrived["known_at"], arrived["sha256"])
+        snapshot_id = _snapshot_id(arrived["known_at"], dimension, year, attempt)
+        rows = _to_rows(table, arrived["known_at"], arrived["sha256"], snapshot_id)
     except Exception as e:  # one table's surprise must not cost us the others
         # Network errors are OSErrors too. Any other OSError is our disk, and trying again won't help.
         if isinstance(e, (ArchiveError, OSError)) and not isinstance(e, requests.RequestException):
@@ -115,11 +138,13 @@ def _capture(root: Path, dimension: str, year: int, attempt: int) -> dict[str, A
         error = f"{type(e).__name__}: {e}"
 
     known_at = arrived.get("known_at") or datetime.now(IST)
-    name = f"{known_at:%Y%m%dT%H%M%S%f}-{dimension}-{year}-{STATE}-try{attempt}"
+    snapshot_id = _snapshot_id(known_at, dimension, year, attempt)
     if error is None:
         folder = root / "table" / f"source={SOURCE}" / f"known_month={known_at:%Y-%m}"
-        write_once(folder / f"{name}.parquet", _to_parquet(rows))
+        write_once(folder / f"{snapshot_id}.parquet", _to_parquet(rows))
     record = {
+        "snapshot_id": snapshot_id,
+        "schema_version": SCHEMA_VERSION,
         "source": SOURCE,
         "source_url": REPORT_URL,
         "dimension": dimension,
@@ -131,7 +156,7 @@ def _capture(root: Path, dimension: str, year: int, attempt: int) -> dict[str, A
         "error": error,
     }
     text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
-    write_once(root / "captures" / f"{known_at:%Y-%m-%d}" / f"{name}.json", text.encode())
+    write_once(root / "captures" / f"{known_at:%Y-%m-%d}" / f"{snapshot_id}.json", text.encode())
     return record
 
 

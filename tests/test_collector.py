@@ -18,6 +18,7 @@ from openbb_vahan.collector import collect, daily_tables, main
 
 NOW = datetime(2026, 12, 13, 16, 22, 5, 123456, tzinfo=IST)
 MAKER = [("maker", 2026)]
+SNAPSHOT = "vahan-20261213T162205123456-maker-2026-ALL-try1"
 
 
 @pytest.fixture(autouse=True)
@@ -85,17 +86,23 @@ def test_every_count_becomes_a_row(site, tmp_path):
 def test_row_says_what_was_known_when_and_from_which_file(site, tmp_path):
     collect(tmp_path, MAKER)
     [row] = [r for r in table_rows(tmp_path)
-             if r["entity"] == "MARUTI SUZUKI INDIA LTD" and r["period"] == date(2026, 11, 1)]
+             if r["entity"] == "MARUTI SUZUKI INDIA LTD" and r["period_start"] == date(2026, 11, 1)]
     assert row == {
         "source": "vahan",
         "metric": "registrations",
         "dimension": "maker",
         "state": "ALL",
         "entity": "MARUTI SUZUKI INDIA LTD",
-        "period": date(2026, 11, 1),
+        "period_start": date(2026, 11, 1),
+        "period_end": date(2026, 11, 30),
+        "frequency": "M",
+        "is_period_complete": True,
         "value": 196542,
+        "unit": "vehicles",
         "known_at": NOW,
         "source_hash": hashlib.sha256(EXPORT.read_bytes()).hexdigest(),
+        "snapshot_id": SNAPSHOT,
+        "schema_version": 1,
     }
 
 
@@ -103,7 +110,53 @@ def test_months_that_have_not_started_are_left_out(site, tmp_path, clock):
     """The export shows them as 0, which is not a count anyone reported."""
     clock.now_is = datetime(2026, 10, 15, 9, 0, tzinfo=IST)
     collect(tmp_path, MAKER)
-    assert max(r["period"] for r in table_rows(tmp_path)) == date(2026, 10, 1)
+    assert max(r["period_start"] for r in table_rows(tmp_path)) == date(2026, 10, 1)
+
+
+@pytest.mark.parametrize(
+    ("year", "month", "last_day"), [(2026, 2, 28), (2024, 2, 29), (2026, 4, 30), (2025, 12, 31)]
+)
+def test_period_end_is_the_last_day_of_the_month(any_table, tmp_path, year, month, last_day):
+    collect(tmp_path, [("maker", year)])
+    ends = {r["period_end"] for r in table_rows(tmp_path) if r["period_start"] == date(year, month, 1)}
+    assert ends == {date(year, month, last_day)}
+
+
+@pytest.mark.parametrize(
+    ("now", "complete"),
+    [
+        (datetime(2026, 11, 30, 23, 59, tzinfo=IST), False),
+        (datetime(2026, 12, 1, 0, 0, tzinfo=IST), True),
+    ],
+)
+def test_month_is_complete_only_once_its_last_day_is_over(any_table, tmp_path, clock, now, complete):
+    clock.now_is = now
+    collect(tmp_path, MAKER)
+    flags = {r["is_period_complete"] for r in table_rows(tmp_path) if r["period_start"] == date(2026, 11, 1)}
+    assert flags == {complete}
+
+
+def test_month_that_ended_during_the_download_is_not_called_complete(
+    any_table, tmp_path, clock, monkeypatch
+):
+    """Vahan may have counted before midnight, even though the file arrived after it."""
+    clock.now_is = datetime(2026, 11, 30, 23, 59, 58, tzinfo=IST)
+    plain_post = any_table.post
+
+    def slow_post(url, data, **kwargs):
+        clock.now_is = datetime(2026, 12, 1, 0, 0, 5, tzinfo=IST)
+        return plain_post(url, data, **kwargs)
+
+    monkeypatch.setattr(any_table, "post", slow_post)
+    collect(tmp_path, MAKER)
+    [flag] = {r["is_period_complete"] for r in table_rows(tmp_path) if r["period_start"] == date(2026, 11, 1)}
+    assert flag is False
+
+
+def test_snapshot_id_leads_to_the_table_and_its_record(site, tmp_path):
+    collect(tmp_path, MAKER)
+    assert [p.stem for p in tmp_path.glob("table/**/*.parquet")] == [SNAPSHOT]
+    assert [p.stem for p in tmp_path.glob("captures/*/*.json")] == [SNAPSHOT]
 
 
 def test_known_at_is_when_the_file_arrived_not_when_we_asked(site, tmp_path, clock, monkeypatch):
@@ -123,6 +176,8 @@ def test_known_at_is_when_the_file_arrived_not_when_we_asked(site, tmp_path, clo
 def test_good_read_is_recorded(site, tmp_path):
     result = collect(tmp_path, MAKER)
     assert records(tmp_path) == result == [{
+        "snapshot_id": SNAPSHOT,
+        "schema_version": 1,
         "source": "vahan",
         "source_url": client.REPORT_URL,
         "dimension": "maker",

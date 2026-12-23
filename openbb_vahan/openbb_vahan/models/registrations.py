@@ -131,9 +131,10 @@ class VahanRegistrationsFetcher(
     ) -> AnnotatedResult[list[VahanRegistrationsData]]:
         """Attach listed parents, drop future months, optionally roll up."""
         fetched_at: datetime = data["fetched_at"]
-        last_month = 12 if query.year < fetched_at.year else fetched_at.month
-        if query.year > fetched_at.year:
-            raise OpenBBError(f"{query.year} has not started yet.")
+        year = query.year or fetched_at.year
+        last_month = 12 if year < fetched_at.year else fetched_at.month
+        if year > fetched_at.year:
+            raise OpenBBError(f"{year} has not started yet.")
         wanted = (
             {s.strip().upper() for s in query.symbol.split(",") if s.strip()}
             if query.symbol
@@ -153,7 +154,7 @@ class VahanRegistrationsFetcher(
             if wanted and sym not in wanted:
                 continue
             out.append({
-                "month": dateType(query.year, m, 1),
+                "month": dateType(year, m, 1),
                 "name": cell["name"],
                 "registrations": cell["value"],
                 "nse_symbol": sym,
@@ -162,7 +163,7 @@ class VahanRegistrationsFetcher(
                 "mapping_verified": link.get("verified") or None,
                 "state": data["state_label"],
                 "is_month_complete": not (
-                    query.year == fetched_at.year and m == fetched_at.month
+                    year == fetched_at.year and m == fetched_at.month
                 ),
                 "as_of": fetched_at,
                 "source": f"VAHAN public dashboard ({REPORT_URL})",

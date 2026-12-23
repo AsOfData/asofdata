@@ -1,0 +1,12 @@
+# Tools CI uses. The plugin's own needs come from openbb_vahan/pyproject.toml.
+# After changing either file, rebuild the lock from the repo folder:
+#   uv pip compile openbb_vahan/pyproject.toml ci/requirements.in --universal --python-version 3.11 --generate-hashes -o ci/requirements.txt
+bandit==1.9.4
+detect-secrets==1.5.0
+mypy==2.5.0
+pytest==9.2.0
+pytest-cov==7.1.0
+ruff==0.17.8
+types-openpyxl==3.1.5.20261223
+types-requests==2.33.0.20261030
+unidiff

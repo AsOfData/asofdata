@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+# Actions are pinned to a commit, so a moved tag cannot change what runs here.
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Install the ruff version pinned in ci/requirements.in
+        run: pip install "$(grep '^ruff==' ci/requirements.in)"
+      - run: ruff check .
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ci/requirements.txt
+      - name: Install the plugin and tools
+        run: |
+          pip install --require-hashes -r ci/requirements.txt
+          pip install --no-deps -e ./openbb_vahan
+          pip check
+      - name: Type check
+        run: mypy openbb_vahan/openbb_vahan ci
+      - name: Security scan
+        run: bandit -q -r openbb_vahan/openbb_vahan ci
+      - name: Tests with coverage
+        run: pytest --cov
+      - name: Coverage report on the run page
+        if: always() && hashFiles('.coverage') != ''
+        run: coverage report --format=markdown --fail-under=0 >> "$GITHUB_STEP_SUMMARY"
+      - name: Build OpenBB with the plugin
+        run: openbb-build
+      - name: Check the vahan command is registered
+        run: python ci/check_plugin.py
+
+  data-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - run: python ci/check_data.py
+
+  repo-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ci/requirements.txt
+      - run: pip install --require-hashes -r ci/requirements.txt
+      # A pull request checks its own commits, a push checks what was pushed,
+      # and the manual button checks the whole history.
+      - name: Commit emails
+        if: always()
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python ci/check_commit_emails.py "$BASE" "$HEAD"
+      - name: Secret scan
+        if: always()
+        run: python ci/scan_secrets.py
+
+  ready-to-merge:
+    # always() makes this run, and fail, when a job above failed, was cancelled or was skipped.
+    if: always()
+    needs: [lint, test, data-checks, repo-checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job above must have passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "lint, test, data-checks, repo-checks: $RESULTS"
+          [ "$RESULTS" = "success success success success" ]

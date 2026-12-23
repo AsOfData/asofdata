@@ -1,0 +1,29 @@
+# Settings for the checks only. The plugin's own package file is openbb_vahan/pyproject.toml.
+
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+src = ["openbb_vahan", "tests"]
+
+[tool.ruff.lint]
+extend-select = ["B", "I", "UP"]
+
+[tool.mypy]
+python_version = "3.11"
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
+xfail_strict = true
+
+[tool.coverage.run]
+source = ["openbb_vahan"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+# We reach 93.4%. Raise this when coverage goes up; do not lower it to get a pass.
+fail_under = 93

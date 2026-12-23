@@ -37,7 +37,7 @@ DIMENSIONS = {
 # when the page is redeployed, so each is re-discovered from the page itself.
 _REFRESH_RENDER = "VhCatg norms fuel VhClass combTablePnl groupingTable msg vhCatgPnl"
 
-_cache: dict[tuple, tuple[float, "VahanTable"]] = {}
+_cache: dict[tuple, tuple[float, VahanTable]] = {}
 CACHE_SECONDS = 3600
 
 
@@ -108,7 +108,7 @@ class _Session:
         form = self.soup.find("form", id=FORM)
         if form is None:
             raise VahanError("report form not found")
-        self.action = HOST + form["action"]
+        self.action = HOST + str(form["action"])
         self.fields = _form_defaults(form)
 
     def post(self, source: str, execute: str, render: str,
@@ -144,7 +144,7 @@ class _Session:
 
 
 def _cdata(xml: str, update_id: str) -> str | None:
-    m = re.search(rf'<update id="{re.escape(update_id)}"><!\[CDATA\[(.*?)\]\]></update>', xml, re.S)
+    m = re.search(rf'<update id="{re.escape(update_id)}"><!\[CDATA\[(.*?)\]\]></update>', xml, re.DOTALL)
     return m.group(1) if m else None
 
 
@@ -171,6 +171,8 @@ def _export_rows(sess: _Session) -> tuple[list[dict], str, int]:
     if not r.content.startswith(b"PK"):
         raise VahanError("export did not return an Excel file")
     ws = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True).active
+    if ws is None:
+        raise VahanError("export has no sheet")
     sheet = [[_clean(c) for c in row] for row in ws.iter_rows(values_only=True)]
     title = sheet[0][0] if sheet and sheet[0] else ""
 
@@ -213,8 +215,11 @@ def fetch_month_wise(dimension: str = "maker", year: int | None = None,
     soup = sess.soup
     unit_id = _find_select_id(soup, "A", exclude=set())          # "Actual Value"
     state_id = _find_select_id(soup, "MH", exclude={unit_id})     # state list
+    state_select = soup.find(id=f"{state_id}_input")
+    if state_select is None:
+        raise VahanError("state dropdown not found; page layout changed?")
     state_label = next(
-        (o.get_text(strip=True) for o in soup.find(id=f"{state_id}_input").find_all("option")
+        (o.get_text(strip=True) for o in state_select.find_all("option")
          if o.get("value") == state), None)
     if state_label is None:
         raise VahanError(f"unknown state code {state!r}")

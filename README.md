@@ -13,7 +13,9 @@ Team members: the project plan is not in this public repo. Ask the founder for `
 | `CLAUDE.md` | Rules Claude Code follows in this repo. They apply to us too |
 | `openbb_vahan/` | The plugin: Vahan client, API endpoint, maker-to-company map |
 | `dashboard/` | One-page dashboard. Needs the plugin's API running |
-| `.githooks/` | Checks on commit email and push address |
+| `tests/` | Tests for the plugin, on saved data |
+| `ci/`, `.github/`, `pyproject.toml` | The checks that run on GitHub, and their settings |
+| `.githooks/` | Checks on commit email and push address, on your PC |
 | `nse_equity_list.csv` | NSE list of listed companies |
 | `probe_export.xlsx`, `test_*.json` | Vahan data saved on 13 Dec 2026. Keep: that day's figures cannot be fetched again |
 
@@ -40,6 +42,8 @@ git remote -v
 
 ## Daily work
 
+`main` changes only through pull requests. Start each task on a new branch:
+
 ```sh
 git switch main
 git pull
@@ -50,16 +54,51 @@ git commit -m "What changed"
 git push -u origin short-task-name
 ```
 
-To finish a task, merge it on your PC. Never force-push.
+Then open a pull request on GitHub. The checks run by themselves. **Merge only when `ready-to-merge` is green**, using **Create a merge commit**. Never force-push.
 
-```sh
-git switch main
-git pull
-git merge short-task-name
-git push
+### Merging on GitHub with the right email
+
+GitHub writes the merge commit, so its settings decide the email. Merge while signed in as **AsOfData**, with these set once:
+
+- Your **Settings > Emails**: primary email is `asofdata@gmail.com`, and **Keep my email addresses private** is off. When it is on, GitHub uses a no-reply address instead.
+- If the merge box offers a choice of email, pick `asofdata@gmail.com`.
+- Repo **Settings > General > Pull Requests**: allow merge commits only. Turn off squash and rebase merging, because those rewrite our commits with GitHub's details and the email check then fails on `main`.
+
+If the wrong email gets into a merge, the check fails on `main` after the merge. It cannot stop it beforehand.
+
+## Checks (CI)
+
+`.github/workflows/ci.yml` runs on every pull request to `main`, every push to `main`, and from the **Run workflow** button in the Actions tab.
+
+| Job | What it checks |
+|---|---|
+| `lint` | Code style, with ruff |
+| `test` | Types (mypy), security (bandit), tests with coverage, and that OpenBB builds with our command. On Ubuntu and Windows |
+| `data-checks` | The company map is valid, and `probe_export.xlsx` has not changed |
+| `repo-checks` | Commit emails, and no secrets in any commit |
+| `ready-to-merge` | Passes only if all of the above passed |
+
+The tests use saved data only and fail if they touch the network, so CI never calls Vahan.
+
+Run them on your PC, from the repo folder (Windows PowerShell):
+
+```powershell
+uv venv --python 3.11 .venv-ci
+uv pip install --python .venv-ci --require-hashes -r ci/requirements.txt
+uv pip install --python .venv-ci --no-deps -e ./openbb_vahan
+.venv-ci\Scripts\activate
+ruff check .
+mypy openbb_vahan/openbb_vahan ci
+bandit -q -r openbb_vahan/openbb_vahan ci
+pytest --cov
+openbb-build
+python ci/check_plugin.py
+python ci/check_data.py
+python ci/check_commit_emails.py origin/main HEAD
+python ci/scan_secrets.py
 ```
 
-Avoid GitHub's web Merge button: commits made there can carry a different email.
+On macOS or Linux, activate with `source .venv-ci/bin/activate`. The last two look at commits, so commit first.
 
 ## Run the plugin
 

@@ -1,9 +1,15 @@
 .ruff_cache/
 __pycache__/
 .venv/
+.venv-ci/
 *.egg-info/
 
 # Business plan: this repo is public, keep these on our PCs only
 HANDOFF.md
 ARCHITECTURE.md
 mockup/
+
+# Made by the checks
+.coverage
+.mypy_cache/
+.pytest_cache/

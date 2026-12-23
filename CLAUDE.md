@@ -6,6 +6,10 @@
 - **Pushes:** only to `github.com/AsOfData/asofdata`. Pulling, merging and pushing each other's commits is normal and allowed.
 - Before any commit or push, show the git name, email and remote. Stop if the email is not `asofdata@gmail.com` or the remote is not our repo.
 - Work on a branch for each task. Pull the latest `main` before starting.
+- **`main` changes only through pull requests.** Never commit or push to `main` directly. Merge only when `ready-to-merge` is green, on GitHub, signed in as AsOfData, with **Create a merge commit** (not squash or rebase). `README.md` has the GitHub email settings. Claude never merges unless asked.
+- Before asking to push, run the checks in `README.md` ("Checks") and show the results.
+- If a check finds a real problem, show it. Never weaken or skip a check, or lower the coverage minimum, to get a pass.
+- Tests and CI never call the live Vahan site. Use the saved data. Never edit `probe_export.xlsx` or its fingerprint in `ci/saved_data.sha256`.
 - Never force-push.
 - The checks in `.githooks/` enforce the email and the remote. Turn them on once per clone with `git config core.hooksPath .githooks`. Never bypass them with `--no-verify`.
 - On the founder's PC, never use the `gh` CLI. It is logged in to a different account.

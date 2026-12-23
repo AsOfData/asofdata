@@ -6,9 +6,10 @@ from datetime import datetime
 
 import pytest
 
-from archive_maker import at, save
+from archive_maker import FLIGHTS, at, save, save_flights
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.collector import daily_tables
+from openbb_vahan.feeds import FEEDS
 from openbb_vahan.insights import Archive, sector_map
 from openbb_vahan.models.registrations import maker_map
 
@@ -220,6 +221,14 @@ def test_runs_report_what_was_saved_and_what_failed(root):
     assert "fuel 2026" in second["failures"][0]
 
 
+def test_overview_has_all_india_by_month(root):
+    """Every maker counts here, not only the listed companies."""
+    view = Archive(root).overview(at(14))
+    months = {m["month"]: m for m in view["months"]}
+    assert months[view["month"]] == {"month": view["month"], "value": view["total"], "complete": True}
+    assert months[view["open_month"]]["complete"] is False
+
+
 def test_run_that_stopped_early_names_the_tables_it_never_tried(root):
     """A killed collector leaves no failure behind, so the gap itself has to show."""
     missing = Archive(root).runs()[0]["missing"]
@@ -311,3 +320,40 @@ def test_export_carries_the_proof_with_each_number(root):
     assert row["nse_sector"] == "Automobile and Auto Components"
     assert row["known_at"] == at(13).isoformat()
     assert len(row["source_sha256"]) == 64
+
+
+# ---- More than one feed ----
+
+
+def test_feeds_in_one_archive_do_not_mix(root, monkeypatch):
+    save_flights(monkeypatch, root, at(15), {"BIG AIR": year_of(9000, 1), "SMALL AIR": year_of(1000, 1)})
+    flights = Archive(root, FLIGHTS)
+    big_air = company(flights.overview(at(23)), "MARUTI")
+    assert (big_air["name"], big_air["value"], big_air["share"]) == ("Big Air Limited", 9000, 0.9)
+    assert company(Archive(root).overview(at(23)), "MARUTI")["value"] == 212
+    assert [len(Archive(root, feed).runs()) for feed in (FLIGHTS, FEEDS["vahan"])] == [1, 2]
+
+
+def test_a_feed_only_has_its_own_breakdowns(root, monkeypatch):
+    save_flights(monkeypatch, root, at(15), {"BIG AIR": year_of(9000, 1)})
+    with pytest.raises(LookupError, match="no breakdown"):
+        Archive(root, FLIGHTS).breakdown("fuel", at(23))
+
+
+def test_status_says_what_a_feed_holds(root):
+    status = Archive(root).status()
+    assert status["collections"] == 2
+    assert (status["first_month"], status["last_month"]) == ("2025-01", "2026-11")
+    assert status["latest"] == at(14).isoformat()
+    assert {"symbol": "MARUTI", "name": "Maruti Suzuki India Limited"} in status["companies"]
+
+
+def test_a_feed_not_collected_yet_has_no_status(root):
+    assert Archive(root, FLIGHTS).status() is None
+
+
+def test_every_feed_describes_itself_in_full():
+    for feed in FEEDS.values():
+        wanted = {"name", "category", "source", "source_short", "cadence", "about", "unit", "measure", "done", "market",
+                  "market_short", "market_about", "source_name", "caution", "festival", "breakdowns"}
+        assert wanted <= set(feed.page), feed.id

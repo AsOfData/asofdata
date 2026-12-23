@@ -1,9 +1,11 @@
 """Write small archives with the real collector, from made-up tables."""
 
+import json
 from datetime import datetime
 
 from openbb_vahan import collector
 from openbb_vahan.client import DIMENSIONS, IST, MONTHS, VahanError, VahanTable
+from openbb_vahan.feeds import Feed
 
 
 def at(day, hour=20, month=12, year=2026):
@@ -32,3 +34,26 @@ def save(monkeypatch, root, when, tables):
         patch.setattr(collector, "datetime", Clock)
         patch.setattr(collector, "fetch_month_wise", fetch)
         return collector.collect(root, list(tables), attempts=1)
+
+
+FLIGHTS = Feed(
+    id="flights", main="airline", tables=lambda now: [("airline", now.year)],
+    links=lambda: {"BIG AIR": {"nse_symbol": "MARUTI", "listed_parent": "Big Air Limited", "relation": "self",
+                               "verified": "yes", "note": ""}},
+    page={"name": "Air passengers", "breakdowns": {}},
+)
+
+
+def save_flights(monkeypatch, root, when, values):
+    """Add one collection of a made-up second feed, in the same archive and the same layout."""
+    before = set(root.glob("captures/*/*.json"))
+    save(monkeypatch, root, when, {("maker", when.year): values})
+    for path in set(root.glob("captures/*/*.json")) - before:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        old, new = record["snapshot_id"], record["snapshot_id"].replace("vahan", "flights").replace("maker", "airline")
+        path.unlink()
+        path.with_name(f"{new}.json").write_text(json.dumps({**record, "snapshot_id": new, "source": "flights", "dimension": "airline"}), encoding="utf-8")
+        table = next(root.glob(f"table/source=vahan/*/{old}.parquet"))
+        folder = root / "table" / "source=flights" / table.parent.name
+        folder.mkdir(parents=True, exist_ok=True)
+        table.rename(folder / f"{new}.parquet")

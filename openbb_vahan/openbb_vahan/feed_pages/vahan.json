@@ -1,0 +1,44 @@
+{
+  "name": "Vehicle registrations",
+  "category": "Autos and transport",
+  "source": "VAHAN public dashboard, Ministry of Road Transport and Highways",
+  "source_short": "VAHAN, public",
+  "cadence": "Monthly totals, collected daily",
+  "about": "Every vehicle registered in India, by maker, fuel and type.",
+  "unit": "vehicles",
+  "measure": "Registrations",
+  "done": "registered",
+  "market": "All India",
+  "market_short": "India",
+  "market_about": "Every vehicle registered, every maker",
+  "source_name": "Vahan name",
+  "caution": "Registrations are counted at the RTO, not when the factory ships. Last year’s months have had longer for late entries, so growth reads slightly low at first.",
+  "names_note": "Names are exactly as Vahan gives them. Some mean the same thing: electric vehicles appear as both PURE EV and ELECTRIC(BOV).",
+  "festival": true,
+  "mix_title": "What India is buying",
+  "headline": { "breakdown": "fuel", "family": "Electric" },
+  "breakdowns": {
+    "fuel": {
+      "label": "Fuel",
+      "families": [
+        { "name": "Hybrid", "pattern": "HYBRID|SH EV", "color": 5 },
+        { "name": "Electric", "pattern": "^PURE EV$|^ELECTRIC\\(BOV\\)$", "color": 3 },
+        { "name": "CNG and LPG", "pattern": "CNG|LPG|LNG", "color": 4 },
+        { "name": "Diesel", "pattern": "^DIESEL", "color": 2 },
+        { "name": "Petrol", "pattern": "^PETROL", "color": 1 }
+      ]
+    },
+    "vehicle_category": {
+      "label": "Vehicle category",
+      "families": [
+        { "name": "Two-wheelers", "pattern": "^TWO WHEELER", "color": 1 },
+        { "name": "Three-wheelers", "pattern": "^THREE WHEELER", "color": 3 },
+        { "name": "Goods vehicles", "pattern": "GOODS", "color": 4 },
+        { "name": "Cars and light vehicles", "pattern": "^LIGHT MOTOR VEHICLE$", "color": 2 },
+        { "name": "Taxis and buses", "pattern": "PASSENGER", "color": 5 }
+      ]
+    },
+    "vehicle_class": { "label": "Vehicle class" },
+    "norms": { "label": "Emission norms" }
+  }
+}

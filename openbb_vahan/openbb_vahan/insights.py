@@ -22,13 +22,11 @@ import pyarrow as pa  # type: ignore[import-untyped]
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
 from openbb_vahan.archive import ArchiveError
-from openbb_vahan.client import DIMENSIONS, IST
-from openbb_vahan.collector import daily_tables
-from openbb_vahan.models.registrations import maker_map
+from openbb_vahan.client import IST
+from openbb_vahan.feeds import VAHAN, Feed
 
 RUN_GAP = timedelta(minutes=30)  # attempts closer together than this belong to one run
 TABLE_COLUMNS = ["entity", "period_start", "is_period_complete", "value"]
-BREAKDOWNS = [name for name in DIMENSIONS if name != "maker"]
 
 
 @lru_cache(maxsize=1)
@@ -37,11 +35,6 @@ def sector_map() -> dict[str, dict[str, str]]:
     path = Path(__file__).resolve().parent / "sector_map.csv"
     with path.open(encoding="utf-8", newline="") as f:
         return {row["nse_symbol"]: row for row in csv.DictReader(f)}
-
-
-@lru_cache(maxsize=1)
-def _company_names() -> dict[str, str]:
-    return {row["nse_symbol"]: row["listed_parent"] for row in maker_map().values()}
 
 
 @dataclass(frozen=True)
@@ -88,8 +81,10 @@ def _sum_or_none(values: list[int | None]) -> int | None:
 class _Known:
     """One breakdown as it was known at one time, with its years joined together."""
 
-    def __init__(self, tables: dict[int, tuple[Snapshot, _Counts]]):
+    def __init__(self, tables: dict[int, tuple[Snapshot, _Counts]], links: dict[str, dict[str, str]]):
         self._tables = tables
+        self.links = links
+        self.company_names = {row["nse_symbol"]: row["listed_parent"] for row in links.values()}
         self.complete = {m: done for _, counts in tables.values() for m, done in counts.complete.items()}
         self.months = sorted(self.complete)
         self.names = sorted({name for _, counts in tables.values() for name in counts.parts})
@@ -127,10 +122,11 @@ class _Known:
 
 
 class Archive:
-    """Reads one archive folder. New collections show up without a restart."""
+    """Reads one feed from an archive folder. New collections show up without a restart."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, feed: Feed = VAHAN):
         self._root = root
+        self._feed = feed
         self._record_cache: dict[Path, dict[str, Any]] = {}
         self._count_cache: dict[str, _Counts] = {}
         if not (root / "captures").is_dir():
@@ -138,15 +134,17 @@ class Archive:
 
     def _records(self) -> list[dict[str, Any]]:
         """Every attempt, oldest first. A record never changes, so each is read once."""
-        for path in self._root.glob("captures/*/*.json"):
+        for path in self._root.glob(f"captures/*/{self._feed.id}-*.json"):
             if path not in self._record_cache:
                 try:
                     record = json.loads(path.read_text(encoding="utf-8"))
+                    record["source"]  # every record names its feed
                     record["known_at"] = datetime.fromisoformat(record["known_at"])
                 except (ValueError, KeyError, TypeError) as e:
                     raise ArchiveError(f"{path.name} is damaged: {type(e).__name__}") from e
                 self._record_cache[path] = record
-        return sorted(self._record_cache.values(), key=lambda r: (r["known_at"], r["snapshot_id"]))
+        mine = [r for r in self._record_cache.values() if r["source"] == self._feed.id]
+        return sorted(mine, key=lambda r: (r["known_at"], r["snapshot_id"]))
 
     def _snapshots(self, dimension: str, as_of: datetime) -> list[Snapshot]:
         if as_of.tzinfo is None:
@@ -163,7 +161,7 @@ class Archive:
     def _table_cells(self, snapshot: Snapshot) -> dict[str, list[Any]]:
         """The columns we need from one table, once we know it came from the file its record names."""
         folder = f"known_month={snapshot.known_at:%Y-%m}"
-        path = self._root / "table" / "source=vahan" / folder / f"{snapshot.id}.parquet"
+        path = self._root / "table" / f"source={self._feed.id}" / folder / f"{snapshot.id}.parquet"
         if not path.is_file():
             raise ArchiveError(f"{path.name} is missing from the archive")
         try:
@@ -179,7 +177,7 @@ class Archive:
         if snapshot.id in self._count_cache:
             return self._count_cache[snapshot.id]
         cells = self._table_cells(snapshot)
-        companies = maker_map() if snapshot.dimension == "maker" else None
+        companies = self._feed.links() if snapshot.dimension == self._feed.main else None
         counts = _Counts()
         for name, start, complete, value in zip(*(cells[c] for c in TABLE_COLUMNS), strict=True):
             month = f"{start:%Y-%m}"
@@ -194,11 +192,11 @@ class Archive:
 
     def _known(self, dimension: str, as_of: datetime) -> _Known:
         latest = {s.year: s for s in self._snapshots(dimension, as_of)}  # oldest first, so the last one wins
-        return _Known({year: (s, self._counts(s)) for year, s in latest.items()})
+        return _Known({year: (s, self._counts(s)) for year, s in latest.items()}, self._feed.links())
 
     def overview(self, as_of: datetime) -> dict[str, Any]:
         """Every listed company we cover, grouped by NSE sector."""
-        known = self._known("maker", as_of)
+        known = self._known(self._feed.main, as_of)
         groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for symbol in known.names:
             groups[sector_map()[symbol]["nse_sector"]].append(_summary(known, symbol))
@@ -209,12 +207,13 @@ class Archive:
             "month": known.month,
             "open_month": known.open_month,
             "total": known.total(known.month),
+            "months": [{"month": m, "value": known.total(m), "complete": known.complete[m]} for m in known.months],
             "sectors": sorted(sectors, key=lambda s: s["value"] or 0, reverse=True),
         }
 
     def company(self, symbol: str, as_of: datetime) -> dict[str, Any]:
         """One company's months, with the names and the file behind each number."""
-        known = self._known("maker", as_of)
+        known = self._known(self._feed.main, as_of)
         if symbol not in known.names:
             raise LookupError(f"no data for {symbol} at that time")
         months = []
@@ -226,7 +225,7 @@ class Archive:
                 "value": value,
                 "share": known.share(symbol, month),
                 "complete": known.complete[month],
-                "makers": [_maker(name, count) for name, count in known.parts(symbol, month).items()],
+                "makers": [_maker(known.links[name], name, count) for name, count in known.parts(symbol, month).items()],
                 "snapshot": known.snapshot(month).proof(),
             })
         return {**_summary(known, symbol), "month": known.month, "open_month": known.open_month, "months": months}
@@ -234,7 +233,7 @@ class Archive:
     def revisions(self, symbol: str, month: str, as_of: datetime) -> list[dict[str, Any]]:
         """Each value we have held for one month, by when we learned it."""
         points = []
-        for snapshot in self._snapshots("maker", as_of):
+        for snapshot in self._snapshots(self._feed.main, as_of):
             counts = self._counts(snapshot)
             if parts := counts.parts.get(symbol, {}).get(month):
                 points.append({"value": sum(parts.values()), "complete": counts.complete[month],
@@ -245,7 +244,7 @@ class Archive:
         """Company counts that differ between two times, biggest change first."""
         if start >= end:
             raise ValueError("the first time must be earlier than the second")
-        before, after = self._known("maker", start), self._known("maker", end)
+        before, after = self._known(self._feed.main, start), self._known(self._feed.main, end)
         changes: list[dict[str, Any]] = []
         for symbol in before.names:
             for month in before.months:
@@ -264,8 +263,8 @@ class Archive:
         return {"start": before.known_at.isoformat(), "end": after.known_at.isoformat(), "changes": changes}
 
     def breakdown(self, dimension: str, as_of: datetime) -> dict[str, Any]:
-        """All registrations in India split by fuel, category, class or emission norms."""
-        if dimension not in BREAKDOWNS:
+        """The whole market split another way, such as by fuel."""
+        if dimension not in self._feed.page["breakdowns"]:
             raise LookupError(f"no breakdown called {dimension}")
         known = self._known(dimension, as_of)
         finished = [m for m in known.months if known.complete[m]]
@@ -294,9 +293,25 @@ class Archive:
             failures = [f"{name} {year}: {error}" for (name, year), error in last.items() if error is not None]
             runs.append({"as_of": group[-1]["known_at"].isoformat(), "saved": len(last) - len(failures),
                          "failures": failures,
-                         "missing": [f"{name} {year}" for name, year in daily_tables(group[0]["known_at"])
+                         "missing": [f"{name} {year}" for name, year in self._feed.tables(group[0]["known_at"])
                                      if (name, year) not in last]})
         return runs
+
+    def status(self) -> dict[str, Any] | None:
+        """What this feed holds now, or None if there is nothing to show yet."""
+        try:
+            known = self._known(self._feed.main, datetime.now(IST))
+        except LookupError:
+            return None
+        runs = self.runs()
+        return {
+            "collections": len(runs),
+            "latest": runs[-1]["as_of"],
+            "complete": not (runs[-1]["failures"] or runs[-1]["missing"]),
+            "first_month": known.months[0],
+            "last_month": known.month,
+            "companies": [{"symbol": symbol, "name": known.company_names[symbol]} for symbol in known.names],
+        }
 
     def verify(self, snapshot_id: str) -> dict[str, Any]:
         """Fingerprint the original file again and compare it with the one recorded when it arrived."""
@@ -310,7 +325,7 @@ class Archive:
 
     def export(self, as_of: datetime) -> str:
         """Every company and month as CSV, each row with when we knew it and its source file."""
-        known = self._known("maker", as_of)
+        known = self._known(self._feed.main, as_of)
         out = io.StringIO()
         writer = csv.writer(out, lineterminator="\n")
         writer.writerow(["nse_symbol", "company", "isin", "nse_sector", "month", "registrations",
@@ -320,13 +335,12 @@ class Archive:
             for month in known.months:
                 if (value := known.value(symbol, month)) is not None:
                     snapshot = known.snapshot(month)
-                    writer.writerow([symbol, _company_names()[symbol], sector["isin"], sector["nse_sector"], month,
+                    writer.writerow([symbol, known.company_names[symbol], sector["isin"], sector["nse_sector"], month,
                                      value, known.complete[month], snapshot.known_at.isoformat(), snapshot.sha256])
         return out.getvalue()
 
 
-def _maker(name: str, value: int) -> dict[str, Any]:
-    row = maker_map()[name]
+def _maker(row: dict[str, str], name: str, value: int) -> dict[str, Any]:
     return {"maker": name, "value": value, "relation": row["relation"], "verified": row["verified"],
             "note": row["note"]}
 
@@ -337,7 +351,7 @@ def _summary(known: _Known, symbol: str) -> dict[str, Any]:
     makers = {name for m in known.months for name, count in known.parts(symbol, m).items() if count}
     return {
         "symbol": symbol,
-        "name": _company_names()[symbol],
+        "name": known.company_names[symbol],
         "isin": sector_map()[symbol]["isin"],
         "sector": sector_map()[symbol]["nse_sector"],
         "value": value,
@@ -345,7 +359,7 @@ def _summary(known: _Known, symbol: str) -> dict[str, Any]:
         "year_on_year": _growth(value, known.value(symbol, _months_back(month, 12))),
         "share": known.share(symbol, month),
         "month_to_date": known.value(symbol, known.open_month),
-        "needs_check": any(maker_map()[name]["verified"] != "yes" for name in makers),
+        "needs_check": any(known.links[name]["verified"] != "yes" for name in makers),
         "trend": [known.value(symbol, m) for m in known.months if known.complete[m]],
     }
 

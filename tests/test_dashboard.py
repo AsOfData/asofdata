@@ -9,9 +9,10 @@ import pytest
 import requests
 import uvicorn
 
-from archive_maker import at, save
+from archive_maker import FLIGHTS, at, save, save_flights
 from openbb_vahan import dashboard
 from openbb_vahan.dashboard import create_app, main
+from openbb_vahan.feeds import FEEDS
 
 MARUTI = "MARUTI SUZUKI INDIA LTD"
 
@@ -27,6 +28,7 @@ def root(tmp_path, monkeypatch):
             ("maker", 2026): {MARUTI: year_of(november, day)},
             ("fuel", 2026): {"PETROL": year_of(november, day)},
         })
+    save_flights(monkeypatch, tmp_path, at(15), {"BIG AIR": year_of(9000, 1)})
     return tmp_path
 
 
@@ -35,7 +37,7 @@ def site(root):
     """The running server. Returns a function that gets a path."""
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
-    server = uvicorn.Server(uvicorn.Config(create_app(root), log_level="error"))
+    server = uvicorn.Server(uvicorn.Config(create_app(root, {**FEEDS, "flights": FLIGHTS}), log_level="error"))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
     thread.start()
     while not server.started:
@@ -73,6 +75,26 @@ def test_each_view_has_its_data(site, path, params, check):
     assert check(site(path, params=params).json())
 
 
+def test_feed_list_describes_each_feed_and_what_it_holds(site):
+    vahan, flights = site("/api/feeds").json()
+    assert (vahan["id"], vahan["name"], vahan["status"]["collections"]) == ("vahan", "Vehicle registrations", 2)
+    assert (flights["id"], flights["status"]["collections"]) == ("flights", 1)
+
+
+def test_a_damaged_feed_does_not_hide_the_others(site, root):
+    for path in root.glob("table/source=flights/**/*.parquet"):
+        path.unlink()
+    vahan, flights = site("/api/feeds").json()
+    assert (vahan["status"]["collections"], vahan["problem"]) == (2, None)
+    assert flights["status"] is None
+    assert "missing from the archive" in flights["problem"]
+
+
+def test_every_view_can_ask_for_another_feed(site):
+    assert maruti(site("/api/overview", params={"feed": "flights"}).json())["value"] == 9000
+    assert site("/api/runs", params={"feed": "flights"}).json()[0]["saved"] == 1
+
+
 def test_number_can_be_verified(site):
     snapshot = site("/api/company", params={"symbol": "MARUTI"}).json()["months"][0]["snapshot"]
     assert site("/api/verify", params={"snapshot_id": snapshot["id"]}).json()["matches"] is True
@@ -81,7 +103,7 @@ def test_number_can_be_verified(site):
 def test_export_downloads_as_csv(site):
     reply = site("/api/export.csv", params={"as_of": at(13).isoformat()})
     assert reply.headers["content-type"].startswith("text/csv")
-    assert 'filename="asofdata_20261213T2000.csv"' in reply.headers["content-disposition"]
+    assert 'filename="asofdata_vahan_20261213T2000.csv"' in reply.headers["content-disposition"]
     assert reply.text.startswith("nse_symbol,company,isin")
 
 
@@ -90,6 +112,7 @@ def test_export_downloads_as_csv(site):
     [
         ("/api/company", {"symbol": "NOSUCH"}, 404),
         ("/api/overview", {"as_of": at(1).isoformat()}, 404),
+        ("/api/overview", {"feed": "nosuch"}, 404),
         ("/api/overview", {"as_of": "2026-12-14T00:00:00"}, 400),
         ("/api/compare", {"start": at(14).isoformat(), "end": at(13).isoformat()}, 400),
         ("/api/overview", {"as_of": "yesterday"}, 422),
@@ -112,6 +135,7 @@ def test_damaged_archive_is_reported(site, root):
 @pytest.mark.parametrize(
     ("path", "kind"), [("/", "text/html"), ("/app.js", "javascript"), ("/charts.js", "javascript"), ("/dom.js", "javascript"),
                        ("/logic.js", "javascript"),
+                       ("/desk.js", "javascript"), ("/pieces.js", "javascript"), ("/feed.js", "javascript"),
                        ("/style.css", "text/css")]
 )
 def test_page_and_its_files_are_served(site, path, kind):

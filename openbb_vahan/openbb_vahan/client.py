@@ -148,18 +148,36 @@ def _cdata(xml: str, update_id: str) -> str | None:
     return m.group(1) if m else None
 
 
-def _to_int(text: str) -> int:
-    t = text.replace(",", "").strip()
-    return int(t) if t and t.lstrip("-").isdigit() else 0
+def _to_count(text: str) -> int:
+    """Read a count such as "1,96,542". Anything else is an error, never a silent zero."""
+    if not re.fullmatch(r"[0-9][0-9,]*", text):
+        raise ValueError(f"{text!r} is not a count")
+    return int(text.replace(",", ""))
 
 
 def _clean(v) -> str:
     return str(v).replace("\xa0", " ").strip() if v is not None else ""
 
 
-def _export_rows(sess: _Session) -> tuple[list[dict], str, int]:
-    """Download the results table as .xlsx and return month cells."""
+def _month_columns(sheet: list[list[str]], months_needed: list[str]) -> dict[str, int]:
+    """Find the header row that lists the months, and map month -> column."""
+    header = next((row for row in sheet[:10] if "JAN" in row), None)
+    if header is None:
+        raise VahanError("export has no month header row")
+    month_cols = {v: i for i, v in enumerate(header) if v in MONTHS}
+    missing = [mon for mon in months_needed if mon not in month_cols]
+    if missing:
+        raise VahanError(f"export has no column for {', '.join(missing)}; page layout changed?")
+    return month_cols
+
+
+def _export_rows(sess: _Session, months_needed: list[str]) -> tuple[list[dict], str, int]:
+    """Download the results table as .xlsx and return month cells.
+
+    Every month in `months_needed` must have a column.
+    """
     import io
+    import zipfile
 
     import openpyxl
 
@@ -170,21 +188,16 @@ def _export_rows(sess: _Session) -> tuple[list[dict], str, int]:
     r.raise_for_status()
     if not r.content.startswith(b"PK"):
         raise VahanError("export did not return an Excel file")
-    ws = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True).active
+    try:
+        ws = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True).active
+    except zipfile.BadZipFile as e:
+        raise VahanError(f"export is damaged or incomplete: {e}") from e
     if ws is None:
         raise VahanError("export has no sheet")
     sheet = [[_clean(c) for c in row] for row in ws.iter_rows(values_only=True)]
     title = sheet[0][0] if sheet and sheet[0] else ""
 
-    # Find the header row that lists the months, and map month -> column.
-    month_cols: dict[str, int] = {}
-    for row in sheet[:10]:
-        if "JAN" in row:
-            month_cols = {v: i for i, v in enumerate(row) if v in MONTHS}
-            break
-    if not month_cols:
-        raise VahanError("export has no month header row")
-
+    month_cols = _month_columns(sheet, months_needed)
     rows: list[dict] = []
     seen = 0
     for row in sheet:
@@ -193,7 +206,11 @@ def _export_rows(sess: _Session) -> tuple[list[dict], str, int]:
         seen += 1
         name = " ".join(row[1].split())
         for mon, col in month_cols.items():
-            rows.append({"name": name, "month": mon, "value": _to_int(row[col])})
+            try:
+                value = _to_count(row[col] if col < len(row) else "")
+            except ValueError as e:
+                raise VahanError(f"export has an unreadable number for {name}, {mon}: {e}") from e
+            rows.append({"name": name, "month": mon, "value": value})
     return rows, title, seen
 
 
@@ -237,12 +254,16 @@ def fetch_month_wise(dimension: str = "maker", year: int | None = None,
     if panel is None:
         raise VahanError("refresh did not return the results table")
     m = re.search(r"rowCount:(\d+)", panel)
-    row_count = int(m.group(1)) if m else 0
+    if m is None:
+        raise VahanError("results table has no row count; page layout changed?")
+    row_count = int(m.group(1))
 
     # The on-page table serves 25 rows at a time and rejects bigger pages,
     # so use the dashboard's own Excel export, which carries every row.
-    rows, title, seen = _export_rows(sess)
-    if row_count and seen != row_count:
+    # Later months of the current year may be absent; every month so far may not.
+    months_needed = MONTHS if year < now.year else MONTHS[: now.month]
+    rows, title, seen = _export_rows(sess, months_needed)
+    if seen != row_count:
         raise VahanError(f"table says {row_count} rows, export had {seen}")
 
     table = VahanTable(dimension, year, state, state_label, title, rows, now)

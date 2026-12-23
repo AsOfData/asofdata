@@ -1,0 +1,7 @@
+#!/bin/sh
+# Every commit uses asofdata@gmail.com. Names may differ.
+want='asofdata@gmail.com'
+for v in GIT_AUTHOR_IDENT GIT_COMMITTER_IDENT; do
+  got=$(git var $v | sed 's/.*<\(.*\)>.*/\1/')
+  [ "$got" = "$want" ] || { echo "BLOCKED: $v email is '$got', must be '$want'. See README.md, 'Set up a new PC'." >&2; exit 1; }
+done

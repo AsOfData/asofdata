@@ -1,0 +1,30 @@
+vahan_maker,nse_symbol,listed_parent,relation,verified,note
+MARUTI SUZUKI INDIA LTD,MARUTI,Maruti Suzuki India Limited,self,yes,
+MARUTI UDYOG LTD,MARUTI,Maruti Suzuki India Limited,former_name,yes,old company name; historical registrations
+MAHINDRA & MAHINDRA LIMITED,M&M,Mahindra & Mahindra Limited,self,yes,
+MAHINDRA & MAHINDRA LIMITED (SWARAJ DIVISION),M&M,Mahindra & Mahindra Limited,division,yes,Swaraj tractors
+MAHINDRA ELECTRIC AUTOMOBILE LTD,M&M,Mahindra & Mahindra Limited,subsidiary,yes,electric SUVs
+MAHINDRA LAST MILE MOBILITY LTD,M&M,Mahindra & Mahindra Limited,subsidiary,yes,electric 3-wheelers
+MAHINDRA ELECTRIC MOBILITY LIMITED,M&M,Mahindra & Mahindra Limited,subsidiary,no,older electric entity; check merger dates
+MAHINDRA GUJARAT TRACTOR LIMITED,M&M,Mahindra & Mahindra Limited,subsidiary,no,check if still a separate entity
+SML MAHINDRA LTD,SMLMAH,SML Mahindra Limited,self,yes,listed on its own; M&M is the majority owner
+TATA MOTORS PASSENGER VEHICLES LTD,TMPV,Tata Motors Passenger Vehicles Limited,self,yes,passenger business after the Oct 2025 demerger
+TATA PASSENGER ELECTRIC MOBILITY LTD,TMPV,Tata Motors Passenger Vehicles Limited,subsidiary,yes,Tata EVs
+TATA MOTORS LTD,TMCV,Tata Motors Limited,self,partial,after the demerger this is the commercial vehicle company; older rows also hold passenger vehicles
+HERO MOTOCORP LTD,HEROMOTOCO,Hero MotoCorp Limited,self,yes,
+HARLEY DAVIDSON (IMPORTER: HERO MOTOCORP),HEROMOTOCO,Hero MotoCorp Limited,division,no,Hero sells Harley-Davidson in India
+BAJAJ AUTO LTD,BAJAJ-AUTO,Bajaj Auto Limited,self,yes,
+TVS MOTOR COMPANY LTD,TVSMOTOR,TVS Motor Company Limited,self,yes,
+EICHER MOTORS LTD,EICHERMOT,Eicher Motors Limited,self,yes,
+ROYAL-ENFIELD (UNIT OF EICHER LTD),EICHERMOT,Eicher Motors Limited,division,yes,Royal Enfield motorcycles
+VE COMMERCIAL VEHICLES LTD,EICHERMOT,Eicher Motors Limited,subsidiary,yes,joint venture with Volvo; Eicher is the majority owner
+VE COMMERCIAL VEHICLES LTD (VOLVO BUSES DIVISION),EICHERMOT,Eicher Motors Limited,subsidiary,yes,joint venture with Volvo; Eicher is the majority owner
+ASHOK LEYLAND LTD,ASHOKLEY,Ashok Leyland Limited,self,yes,
+ASHOK LEYLAND LTD.,ASHOKLEY,Ashok Leyland Limited,self,yes,same company spelled with a full stop
+ESCORTS KUBOTA LIMITED (AGRI MACHINERY GROUP),ESCORTS,Escorts Kubota Limited,division,yes,tractors
+ESCORTS KUBOTA LIMITED (CONSTRUCTION EQUIPMENT),ESCORTS,Escorts Kubota Limited,division,yes,
+ESCORTS LTD,ESCORTS,Escorts Kubota Limited,former_name,yes,old company name
+OLA ELECTRIC TECHNOLOGIES PVT LTD,OLAELEC,Ola Electric Mobility Limited,subsidiary,yes,
+ATHER ENERGY LTD,ATHERENERG,Ather Energy Limited,self,yes,
+HYUNDAI MOTOR INDIA LTD,HYUNDAI,Hyundai Motor India Limited,self,yes,
+FORCE MOTORS LIMITED,FORCEMOT,Force Motors Limited,self,yes,

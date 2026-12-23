@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AsOfData · Auto registrations (VAHAN)</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff;
+  --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --muted-bar: #c9c9c9; --up: #006c10; --down: #c42b2c;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --warn-bg: #fff4d6; --warn-ink: #6b4a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919;
+    --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --muted-bar: #474747; --up: #53c556; --down: #eb6263;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --warn-bg: #3a2e0c; --warn-ink: #f3d68a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.viz-root { background: var(--page); color: var(--text-primary); min-height: 100vh; padding: 24px 32px 48px; }
+header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+h1 { font-size: 22px; margin: 0 0 4px; font-weight: 650; }
+h2 { font-size: 15px; margin: 0 0 12px; font-weight: 600; }
+.sub { color: var(--text-secondary); font-size: 13px; }
+.brand { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 6px; }
+.stamp { font-size: 12px; color: var(--text-secondary); text-align: right; line-height: 1.6; }
+.filters { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; margin: 20px 0 16px; padding: 12px 16px;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
+.filters label { font-size: 12px; color: var(--text-secondary); display: flex; gap: 8px; align-items: center; }
+select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface-1); color: var(--text-primary); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border);
+  background: transparent; color: var(--text-primary); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+.chip[aria-pressed="true"] { border-color: currentColor; font-weight: 600; }
+.chip .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.hint { font-size: 12px; color: var(--text-secondary); }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.card .who { font-size: 13px; font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.card .who .sw { width: 10px; height: 10px; border-radius: 3px; }
+.card .big { font-size: 26px; font-weight: 650; margin: 6px 0 2px; }
+.card .lbl { font-size: 12px; color: var(--text-secondary); }
+.card .deltas { display: flex; gap: 14px; font-size: 12px; margin-top: 8px; }
+.up { color: var(--up); } .down { color: var(--down); }
+.card .mtd { margin-top: 10px; font-size: 12px; padding: 6px 8px; border-radius: 6px; background: var(--warn-bg); color: var(--warn-ink); }
+.grid2 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+@media (max-width: 1100px) { .grid2 { grid-template-columns: 1fr; } }
+.panel { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; position: relative; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.legend .ln { width: 16px; height: 2px; display: inline-block; }
+.legend .dash { width: 16px; height: 0; border-top: 2px dashed var(--text-secondary); display: inline-block; }
+svg text { font-family: inherit; }
+.tick { font-size: 11px; fill: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.endlbl { font-size: 11px; fill: var(--text-primary); font-weight: 600; }
+.tooltip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.12); display: none; min-width: 170px; z-index: 5; }
+.tooltip .row { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.tooltip .row .k { display: inline-flex; gap: 6px; align-items: center; }
+.tooltip .sw { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.tooltip .t { font-weight: 600; margin-bottom: 4px; }
+.tooltip .n { font-variant-numeric: tabular-nums; }
+.tooltip .note { color: var(--text-secondary); margin-top: 4px; }
+.lb-row { display: grid; grid-template-columns: 92px 1fr 74px; gap: 8px; align-items: center; font-size: 12px; height: 22px; }
+.lb-row .bar { height: 12px; border-radius: 0 4px 4px 0; }
+.lb-row .v { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.lb-row .s { color: var(--text-primary); }
+.lb-row.flag .s::after { content: "*"; color: var(--text-secondary); }
+.lb-row .s { white-space: nowrap; }
+.tabs { display: flex; gap: 4px; margin-bottom: 10px; }
+.tab { font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text-primary); cursor: pointer; }
+.tab[aria-selected="true"] { background: var(--text-primary); color: var(--surface-1); }
+pre { margin: 0; padding: 12px; border-radius: 8px; background: var(--page); border: 1px solid var(--border); font-size: 12px; overflow-x: auto; line-height: 1.5; }
+.tablewrap { max-height: 320px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { position: sticky; top: 0; background: var(--surface-1); color: var(--text-secondary); font-weight: 600; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.pill { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--warn-bg); color: var(--warn-ink); }
+.status { padding: 40px; text-align: center; color: var(--text-secondary); font-size: 14px; }
+.section { margin-top: 16px; }
+.foot { margin-top: 18px; font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <div>
+      <div class="brand">AsOfData · point-in-time Indian alternative data</div>
+      <h1>Vehicle registrations for NSE-listed automakers</h1>
+      <div class="sub">Monthly registrations at RTOs (VAHAN), each maker mapped to its listed parent</div>
+    </div>
+    <div class="stamp" id="stamp">Loading…</div>
+  </header>
+
+  <div class="filters">
+    <label>Year <select id="year"></select></label>
+    <label>State <select id="state"></select></label>
+    <div>
+      <div class="hint" style="margin-bottom:6px">Companies (pick up to 4)</div>
+      <div class="chips" id="chips"></div>
+    </div>
+  </div>
+
+  <div id="main"><div class="status">Reading VAHAN through the API… (about 10 seconds the first time)</div></div>
+</div>
+
+<script>
+const API = "http://127.0.0.1:6900/api/v1/vahan/registrations";
+const SLOTS = ["--series-1", "--series-2", "--series-3", "--series-4"];
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const STATES = [["ALL","All India"],["AP","Andhra Pradesh"],["AS","Assam"],["BR","Bihar"],["CG","Chhattisgarh"],["DL","Delhi"],["GA","Goa"],["GJ","Gujarat"],["HR","Haryana"],["HP","Himachal Pradesh"],["JH","Jharkhand"],["JK","Jammu & Kashmir"],["KA","Karnataka"],["KL","Kerala"],["MP","Madhya Pradesh"],["MH","Maharashtra"],["OR","Odisha"],["PB","Punjab"],["RJ","Rajasthan"],["TN","Tamil Nadu"],["TG","Telangana"],["UP","Uttar Pradesh"],["UK","Uttarakhand"],["WB","West Bengal"]];
+const fmt = n => n == null ? "–" : Math.round(n).toLocaleString("en-IN");
+const pct = x => (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+const cssVar = v => getComputedStyle(document.querySelector(".viz-root")).getPropertyValue(v).trim();
+
+const state = { year: new Date().getFullYear(), st: "ALL", picked: ["MARUTI", "M&M", "TMPV"], data: {}, prev: {} };
+const colorOf = {};  // symbol -> slot var; color follows the company, not its rank
+
+const ysel = document.getElementById("year");
+for (let y = new Date().getFullYear(); y >= 2019; y--) ysel.add(new Option(y, y));
+const ssel = document.getElementById("state");
+STATES.forEach(([v, t]) => ssel.add(new Option(t, v)));
+ysel.onchange = () => { state.year = +ysel.value; load(); };
+ssel.onchange = () => { state.st = ssel.value; load(); };
+
+async function fetchYear(year) {
+  const u = `${API}?provider=vahan&listed_only=true&rollup=true&year=${year}&state=${state.st}`;
+  const r = await fetch(u);
+  if (!r.ok) throw new Error(`API ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  return r.json();
+}
+
+async function load() {
+  const main = document.getElementById("main");
+  main.innerHTML = `<div class="status">Reading VAHAN through the API…</div>`;
+  try {
+    const [cur, prev] = await Promise.all([fetchYear(state.year), fetchYear(state.year - 1)]);
+    state.meta = cur.extra?.results_metadata || {};
+    state.rows = cur.results;
+    state.prevRows = prev.results;
+    render();
+  } catch (e) {
+    main.innerHTML = `<div class="status">Could not load data: ${e.message}<br>Is the OpenBB API running on 127.0.0.1:6900?</div>`;
+  }
+}
+
+function bySymbol(rows) {
+  const m = {};
+  for (const r of rows) (m[r.nse_symbol] ??= { parent: r.listed_parent, verified: r.mapping_verified, pts: {} }).pts[+r.month.slice(5, 7)] = r;
+  return m;
+}
+
+function assignColors() {
+  for (const s of Object.keys(colorOf)) if (!state.picked.includes(s)) delete colorOf[s];
+  const used = new Set(Object.values(colorOf));
+  for (const s of state.picked) if (!colorOf[s]) { const free = SLOTS.find(v => !used.has(v)); colorOf[s] = free; used.add(free); }
+}
+
+function render() {
+  const cur = bySymbol(state.rows), prev = bySymbol(state.prevRows);
+  const syms = Object.keys(cur).sort((a, b) => sumOf(cur[b]) - sumOf(cur[a]));
+  state.picked = state.picked.filter(s => cur[s]);
+  if (!state.picked.length) state.picked = syms.slice(0, 1);
+  assignColors();
+
+  const asof = state.meta.as_of ? new Date(state.meta.as_of) : null;
+  document.getElementById("stamp").innerHTML =
+    `As of <b>${asof ? asof.toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }) : "–"} IST</b><br>` +
+    `Source: VAHAN public dashboard (MoRTH) · ${STATES.find(s => s[0] === state.st)[1]}`;
+
+  // chips
+  const chips = document.getElementById("chips");
+  chips.innerHTML = "";
+  for (const s of syms) {
+    const on = state.picked.includes(s);
+    const b = document.createElement("button");
+    b.className = "chip"; b.setAttribute("aria-pressed", on);
+    b.innerHTML = (on ? `<span class="sw" style="background:var(${colorOf[s]})"></span>` : "") + s;
+    b.title = cur[s].parent;
+    b.onclick = () => {
+      if (on) { if (state.picked.length > 1) state.picked = state.picked.filter(x => x !== s); }
+      else if (state.picked.length < 4) state.picked.push(s);
+      render();
+    };
+    chips.appendChild(b);
+  }
+
+  const months = [...new Set(state.rows.map(r => +r.month.slice(5, 7)))].sort((a, b) => a - b);
+  const lastFull = months.filter(m => Object.values(cur).some(c => c.pts[m]?.is_month_complete)).pop();
+  const mtdMonth = months.find(m => Object.values(cur).some(c => c.pts[m] && !c.pts[m].is_month_complete));
+
+  let html = `<div class="cards">`;
+  for (const s of state.picked) {
+    const c = cur[s], v = c.pts[lastFull]?.registrations, pm = c.pts[lastFull - 1]?.registrations;
+    const py = prev[s]?.pts[lastFull]?.registrations;
+    const mom = pm ? v / pm - 1 : null, yoy = py ? v / py - 1 : null;
+    const mtd = mtdMonth ? c.pts[mtdMonth] : null;
+    const pyMtdFull = mtdMonth ? prev[s]?.pts[mtdMonth]?.registrations : null;
+    html += `<div class="card">
+      <div class="who"><span class="sw" style="background:var(${colorOf[s]})"></span>${s} · ${c.parent}${c.verified !== "yes" ? ' <span class="pill">mapping partial</span>' : ""}</div>
+      <div class="big">${fmt(v)}</div>
+      <div class="lbl">registrations in ${MON[lastFull - 1]} ${state.year}</div>
+      <div class="deltas">
+        <span class="${mom == null ? "" : mom >= 0 ? "up" : "down"}">${mom == null ? "MoM –" : (mom >= 0 ? "▲ " : "▼ ") + pct(mom) + " MoM"}</span>
+        <span class="${yoy == null ? "" : yoy >= 0 ? "up" : "down"}">${yoy == null ? "YoY –" : (yoy >= 0 ? "▲ " : "▼ ") + pct(yoy) + " YoY"}</span>
+      </div>
+      ${mtd ? `<div class="mtd">⏳ ${MON[mtdMonth - 1]} month-to-date: <b>${fmt(mtd.registrations)}</b> (still rising)${pyMtdFull ? ` · full ${MON[mtdMonth - 1]} ${state.year - 1}: ${fmt(pyMtdFull)}` : ""}</div>` : ""}
+    </div>`;
+  }
+  html += `</div>`;
+
+  html += `<div class="grid2">
+    <div class="panel" id="linepanel">
+      <h2>Monthly registrations, ${state.year}</h2>
+      <div class="legend" id="legend"></div>
+      <div id="chart"></div>
+      <div class="tooltip" id="tip"></div>
+    </div>
+    <div class="panel">
+      <h2>All listed automakers · ${MON[lastFull - 1]} ${state.year}</h2>
+      <div id="board"></div>
+      <div class="foot">* maker-to-company mapping only partly verified.<br>Counts cover every vehicle type a company registers (two-wheelers, cars, tractors…), so compare a company with itself over time, not across companies.</div>
+    </div>
+  </div>`;
+
+  html += `<div class="grid2 section">
+    <div class="panel">
+      <h2>The data behind the chart</h2>
+      <div class="tablewrap"><table id="tbl"></table></div>
+    </div>
+    <div class="panel">
+      <h2>Use it in your own tools</h2>
+      <div class="tabs" role="tablist" id="tabs"></div>
+      <pre id="code"></pre>
+      <div class="foot">The same data, same fields, same as_of stamp, in every channel.</div>
+    </div>
+  </div>
+  <div class="foot">Registrations are counted when a vehicle is registered at an RTO, not when the factory ships it. The current month is month-to-date and keeps rising as RTOs upload late entries, so every value carries the time it was read (as_of). Maker-to-company mapping covers subsidiaries, divisions and former names.</div>`;
+  document.getElementById("main").innerHTML = html;
+
+  drawLine(cur, months, mtdMonth);
+  drawBoard(cur, syms, lastFull);
+  drawTable(cur);
+  drawCode();
+}
+
+const sumOf = c => Object.values(c.pts).reduce((a, r) => a + r.registrations, 0);
+
+function niceMax(v) { const p = 10 ** Math.floor(Math.log10(v)); return Math.ceil(v / p * 2) / 2 * p; }
+
+function drawLine(cur, months, mtdMonth) {
+  const el = document.getElementById("chart");
+  const W = el.clientWidth || 700, H = 320, m = { l: 64, r: 92, t: 10, b: 28 };
+  const iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const series = state.picked.map(s => ({ s, col: cssVar(colorOf[s]), pts: months.map(mm => ({ m: mm, r: cur[s].pts[mm] })).filter(p => p.r) }));
+  const ymax = niceMax(Math.max(1, ...series.flatMap(x => x.pts.map(p => p.r.registrations))));
+  const x = mm => m.l + (months.length === 1 ? iw / 2 : (mm - months[0]) / (months[months.length - 1] - months[0]) * iw);
+  const y = v => m.t + ih - v / ymax * ih;
+  let svg = `<svg width="${W}" height="${H}" role="img" aria-label="Monthly registrations line chart">`;
+  for (let i = 0; i <= 4; i++) {
+    const v = ymax * i / 4, yy = y(v);
+    svg += `<line x1="${m.l}" x2="${W - m.r}" y1="${yy}" y2="${yy}" stroke="${cssVar(i ? "--grid" : "--axis")}" stroke-width="1"/>`;
+    svg += `<text class="tick" x="${m.l - 8}" y="${yy + 4}" text-anchor="end">${fmt(v)}</text>`;
+  }
+  months.forEach(mm => svg += `<text class="tick" x="${x(mm)}" y="${H - 8}" text-anchor="middle">${MON[mm - 1]}${mm === mtdMonth ? "*" : ""}</text>`);
+  const ends = [];
+  for (const se of series) {
+    const full = se.pts.filter(p => p.r.is_month_complete), part = se.pts.filter(p => !p.r.is_month_complete);
+    if (full.length) svg += `<polyline fill="none" stroke="${se.col}" stroke-width="2" stroke-linejoin="round" points="${full.map(p => `${x(p.m)},${y(p.r.registrations)}`).join(" ")}"/>`;
+    // Month-to-date: a hollow dot only. A line into it would read as a collapse.
+    if (part.length) {
+      const b = part[0];
+      svg += `<circle cx="${x(b.m)}" cy="${y(b.r.registrations)}" r="5" fill="${cssVar("--surface-1")}" stroke="${se.col}" stroke-width="2"/>`;
+    }
+    const lastFull = full[full.length - 1];
+    if (lastFull) ends.push({ s: se.s, y: y(lastFull.r.registrations), x: x(lastFull.m) });
+  }
+  // direct end labels, nudged apart so they never collide
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
+  const lx = W - m.r + 16;  // clear of the month-to-date dots
+  ends.forEach(e => svg += `<text class="endlbl" x="${lx}" y="${e.y + 4}">${e.s}</text>`);
+  svg += `<line id="xh" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="${cssVar("--axis")}" stroke-width="1" visibility="hidden"/>`;
+  svg += `<g id="hoverdots"></g><rect x="${m.l}" y="${m.t}" width="${iw}" height="${ih}" fill="transparent" id="hit"/></svg>`;
+  el.innerHTML = svg;
+
+  document.getElementById("legend").innerHTML = series.map(se => `<span><span class="ln" style="background:${se.col}"></span>${se.s}</span>`).join("") +
+    (mtdMonth ? `<span><svg width="12" height="12"><circle cx="6" cy="6" r="4" fill="none" stroke="${cssVar("--text-secondary")}" stroke-width="2"/></svg>${MON[mtdMonth - 1]}* = month-to-date, still rising</span>` : "");
+
+  const tip = document.getElementById("tip"), xh = el.querySelector("#xh"), dots = el.querySelector("#hoverdots"), panel = document.getElementById("linepanel");
+  el.querySelector("#hit").addEventListener("mousemove", ev => {
+    const rect = el.querySelector("svg").getBoundingClientRect(), px = ev.clientX - rect.left;
+    const mm = months.reduce((best, k) => Math.abs(x(k) - px) < Math.abs(x(best) - px) ? k : best, months[0]);
+    xh.setAttribute("x1", x(mm)); xh.setAttribute("x2", x(mm)); xh.setAttribute("visibility", "visible");
+    let rows = "", d = "", partial = false;
+    for (const se of series) {
+      const p = se.pts.find(q => q.m === mm); if (!p) continue;
+      partial ||= !p.r.is_month_complete;
+      rows += `<div class="row"><span class="k"><span class="sw" style="background:${se.col}"></span>${se.s}</span><span class="n">${fmt(p.r.registrations)}</span></div>`;
+      d += `<circle cx="${x(mm)}" cy="${y(p.r.registrations)}" r="5" fill="${se.col}" stroke="${cssVar("--surface-1")}" stroke-width="2"/>`;
+    }
+    dots.innerHTML = d;
+    tip.innerHTML = `<div class="t">${MON[mm - 1]} ${state.year}</div>${rows}${partial ? `<div class="note">Month-to-date, still rising</div>` : ""}`;
+    tip.style.display = "block";
+    const pr = panel.getBoundingClientRect();
+    let left = ev.clientX - pr.left + 14; if (left + 190 > pr.width) left -= 210;
+    tip.style.left = left + "px"; tip.style.top = (ev.clientY - pr.top + 10) + "px";
+  });
+  el.querySelector("#hit").addEventListener("mouseleave", () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); dots.innerHTML = ""; });
+}
+
+function drawBoard(cur, syms, mm) {
+  const vals = syms.map(s => ({ s, v: cur[s].pts[mm]?.registrations || 0, flag: cur[s].verified !== "yes" })).sort((a, b) => b.v - a.v);
+  const max = Math.max(...vals.map(v => v.v), 1);
+  document.getElementById("board").innerHTML = vals.map(o => `<div class="lb-row${o.flag ? " flag" : ""}" title="${cur[o.s].parent}">
+      <span class="s">${o.s}</span>
+      <span><span class="bar" style="display:block;width:${Math.max(2, o.v / max * 100)}%;background:${colorOf[o.s] ? `var(${colorOf[o.s]})` : "var(--muted-bar)"}"></span></span>
+      <span class="v">${fmt(o.v)}</span></div>`).join("");
+}
+
+function drawTable(cur) {
+  let h = `<tr><th>Month</th><th>NSE</th><th>Listed parent</th><th style="text-align:right">Registrations</th><th>Complete?</th><th>Mapping</th><th>As of (IST)</th></tr>`;
+  const rows = state.rows.filter(r => state.picked.includes(r.nse_symbol)).sort((a, b) => b.month.localeCompare(a.month) || a.nse_symbol.localeCompare(b.nse_symbol));
+  for (const r of rows) h += `<tr><td>${r.month.slice(0, 7)}</td><td>${r.nse_symbol}</td><td>${r.listed_parent}</td><td class="num">${fmt(r.registrations)}</td>
+    <td>${r.is_month_complete ? "yes" : '<span class="pill">month-to-date</span>'}</td><td>${r.mapping_verified}</td>
+    <td>${new Date(r.as_of).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "short", timeStyle: "short" })}</td></tr>`;
+  document.getElementById("tbl").innerHTML = h;
+}
+
+function drawCode() {
+  const syms = state.picked.join(","), q = `symbol=${encodeURIComponent(syms)}&rollup=true&year=${state.year}&state=${state.st}`;
+  const snippets = {
+    "Python": `from openbb import obb
+
+df = obb.vahan.registrations(
+    provider="vahan",
+    symbol="${syms}",
+    rollup=True,
+    year=${state.year},
+    state="${state.st}",
+).to_df()
+
+print(df[["nse_symbol", "registrations", "is_month_complete", "as_of"]])`,
+    "REST API": `curl "http://127.0.0.1:6900/api/v1/vahan/registrations?provider=vahan&${q}"`,
+    "AI agent (MCP)": `# 1. Start the MCP server (same data, as agent tools)
+openbb-mcp            # serves http://127.0.0.1:8001/mcp
+
+# 2. Add it to Claude / Cursor as an MCP server, then ask:
+"How did ${state.picked[0]}'s registrations move over the
+ last three months, and is this month on track?"`,
+    "Excel": `Power Query > From Web, paste:
+http://127.0.0.1:6900/api/v1/vahan/registrations?provider=vahan&${q}
+
+Then expand "results" to columns.`,
+  };
+  const tabs = document.getElementById("tabs"), code = document.getElementById("code");
+  const show = k => { code.textContent = snippets[k]; [...tabs.children].forEach(b => b.setAttribute("aria-selected", b.textContent === k)); state.tab = k; };
+  tabs.innerHTML = "";
+  Object.keys(snippets).forEach(k => { const b = document.createElement("button"); b.className = "tab"; b.role = "tab"; b.textContent = k; b.onclick = () => show(k); tabs.appendChild(b); });
+  show(state.tab && snippets[state.tab] ? state.tab : "Python");
+}
+
+window.addEventListener("resize", () => state.rows && render());
+load();
+</script>
+</body>
+</html>

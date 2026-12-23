@@ -1,0 +1,5 @@
+#!/bin/sh
+# No other email in Co-Authored-By lines.
+if grep -i '^co-authored-by:' "$1" | grep -qvi '<asofdata@gmail.com>'; then
+  echo "BLOCKED: Co-Authored-By line with an email other than asofdata@gmail.com" >&2; exit 1
+fi

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Push only to AsOfData/asofdata, and only new commits that use asofdata@gmail.com.
+# Commits already on origin are not re-checked, so shared history never blocks a push.
+want='asofdata@gmail.com'
+url=$(printf '%s' "$2" | tr 'A-Z' 'a-z')
+printf '%s\n' "$url" | grep -qE '^(https://([^/@]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)asofdata/asofdata(\.git)?/?$' ||
+  { echo "BLOCKED: this repo pushes only to github.com/AsOfData/asofdata, not $2" >&2; exit 1; }
+while read lref lsha rref rsha; do
+  case "$lsha" in *[!0]*) ;; *) continue ;; esac
+  log=$(git log --format='%h author %ae%n%h committer %ce' "$lsha" --not --remotes=origin) || exit 1
+  bad=$(printf '%s\n' "$log" | grep -v " $want\$" | grep .)
+  [ -z "$bad" ] || { printf 'BLOCKED: commits with another email:\n%s\n' "$bad" >&2; exit 1; }
+done
+exit 0

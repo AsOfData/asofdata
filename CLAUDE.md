@@ -1,0 +1,13 @@
+# AsOfData: standing rules
+
+- **This repo is public.** Never commit `HANDOFF.md`, `ARCHITECTURE.md` or `mockup/`. They hold the business plan, stay on our PCs only, and are in `.gitignore`. Never force-add them.
+- Read the local `HANDOFF.md` at the start of every session. If it is missing, ask for it.
+- **Commit email (hard rule):** every commit uses `asofdata@gmail.com`, for author and committer, whoever makes it (founder, Bishu or Claude). Names may differ: `AsOfData` on the founder's PC, `AsOfData Bishu` on Bishu's. No other email goes in a commit, including `Co-Authored-By` lines.
+- **Pushes:** only to `github.com/AsOfData/asofdata`. Pulling, merging and pushing each other's commits is normal and allowed.
+- Before any commit or push, show the git name, email and remote. Stop if the email is not `asofdata@gmail.com` or the remote is not our repo.
+- Work on a branch for each task. Pull the latest `main` before starting.
+- Never force-push.
+- The checks in `.githooks/` enforce the email and the remote. Turn them on once per clone with `git config core.hooksPath .githooks`. Never bypass them with `--no-verify`.
+- On the founder's PC, never use the `gh` CLI. It is logged in to a different account.
+- Never commit secrets or personal details. The shared commit email is the one exception.
+- At the end of a session, add a dated update to section 13 of the local `HANDOFF.md`.

@@ -42,6 +42,8 @@ The dashboard is a JSF/PrimeFaces page. `client.py` replays the dropdown events,
 
 A full maker table (about 2,100 makers) takes about 9 seconds. Results are cached for 1 hour.
 
+A read stops with a clear error, instead of returning partial data, if the page shows no row count, the export has a different number of rows, a month so far is missing, or a cell is not a plain count.
+
 ## Known gaps (next work)
 
 - **M&M mixes products.** M&M's rollup combines tractors, SUVs and three-wheelers. It needs a split by vehicle category before it is comparable to reported segment volumes.

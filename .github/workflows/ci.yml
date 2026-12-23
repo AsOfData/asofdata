@@ -33,6 +33,8 @@ jobs:
       - name: Install the ruff version pinned in ci/requirements.in
         run: pip install "$(grep '^ruff==' ci/requirements.in)"
       - run: ruff check .
+      # The dashboard page. Node comes with the runner.
+      - run: node --test tests/dashboard.test.mjs
 
   test:
     strategy:

@@ -1,0 +1,366 @@
+"""Answer "what did we know at this time?" from the collector's archive.
+
+Read-only. Every answer uses, for each table, the latest copy that had arrived by the chosen time,
+so replaying a past day never shows a number that came later.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import re
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa  # type: ignore[import-untyped]
+import pyarrow.parquet as pq  # type: ignore[import-untyped]
+
+from openbb_vahan.archive import ArchiveError
+from openbb_vahan.client import DIMENSIONS, IST
+from openbb_vahan.collector import daily_tables
+from openbb_vahan.models.registrations import maker_map
+
+RUN_GAP = timedelta(minutes=30)  # attempts closer together than this belong to one run
+TABLE_COLUMNS = ["entity", "period_start", "is_period_complete", "value"]
+BREAKDOWNS = [name for name in DIMENSIONS if name != "maker"]
+
+
+@lru_cache(maxsize=1)
+def sector_map() -> dict[str, dict[str, str]]:
+    """NSE symbol -> its ISIN and NSE sector, from sector_map.csv."""
+    path = Path(__file__).resolve().parent / "sector_map.csv"
+    with path.open(encoding="utf-8", newline="") as f:
+        return {row["nse_symbol"]: row for row in csv.DictReader(f)}
+
+
+@lru_cache(maxsize=1)
+def _company_names() -> dict[str, str]:
+    return {row["nse_symbol"]: row["listed_parent"] for row in maker_map().values()}
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """One table as it arrived at one time."""
+
+    id: str
+    known_at: datetime
+    dimension: str
+    year: int
+    sha256: str
+
+    def proof(self) -> dict[str, str]:
+        return {"id": self.id, "known_at": self.known_at.isoformat(), "sha256": self.sha256}
+
+
+@dataclass
+class _Counts:
+    """The part of a table the dashboard needs. Months are written 2026-11."""
+
+    complete: dict[str, bool] = field(default_factory=dict)
+    totals: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    # Company symbol (or the name itself, for other breakdowns) -> month -> source name -> count
+    parts: dict[str, dict[str, dict[str, int]]] = field(default_factory=dict)
+
+
+def _growth(now: int | None, before: int | None) -> float | None:
+    """Change as a fraction. Unknown, not zero, when either side is missing or there was nothing before."""
+    return None if now is None or not before else now / before - 1
+
+
+def _months_back(month: str, count: int) -> str:
+    year, number = map(int, month.split("-"))
+    year, number = divmod(year * 12 + number - 1 - count, 12)
+    return f"{year}-{number + 1:02}"
+
+
+def _sum_or_none(values: list[int | None]) -> int | None:
+    """A total with a missing part is unknown, not smaller."""
+    known = [v for v in values if v is not None]
+    return sum(known) if len(known) == len(values) else None
+
+
+class _Known:
+    """One breakdown as it was known at one time, with its years joined together."""
+
+    def __init__(self, tables: dict[int, tuple[Snapshot, _Counts]]):
+        self._tables = tables
+        self.complete = {m: done for _, counts in tables.values() for m, done in counts.complete.items()}
+        self.months = sorted(self.complete)
+        self.names = sorted({name for _, counts in tables.values() for name in counts.parts})
+        finished = [m for m in self.months if self.complete[m]]
+        if not finished:
+            raise LookupError("no finished month had been collected by then")
+        self.month = finished[-1]
+        self.open_month = self.months[-1] if self.months[-1] > self.month else None
+
+    def _table(self, month: str) -> tuple[Snapshot, _Counts] | None:
+        return self._tables.get(int(month[:4]))
+
+    def parts(self, name: str, month: str) -> dict[str, int]:
+        table = self._table(month)
+        return table[1].parts.get(name, {}).get(month, {}) if table else {}
+
+    def value(self, name: str, month: str | None) -> int | None:
+        parts = self.parts(name, month) if month else {}
+        return sum(parts.values()) if parts else None
+
+    def total(self, month: str) -> int:
+        table = self._table(month)
+        return table[1].totals[month] if table else 0
+
+    def share(self, name: str, month: str) -> float | None:
+        value, total = self.value(name, month), self.total(month)
+        return value / total if value is not None and total else None
+
+    def snapshot(self, month: str) -> Snapshot:
+        return self._tables[int(month[:4])][0]
+
+    @property
+    def known_at(self) -> datetime:
+        return self.snapshot(self.month).known_at
+
+
+class Archive:
+    """Reads one archive folder. New collections show up without a restart."""
+
+    def __init__(self, root: Path):
+        self._root = root
+        self._record_cache: dict[Path, dict[str, Any]] = {}
+        self._count_cache: dict[str, _Counts] = {}
+        if not (root / "captures").is_dir():
+            raise ArchiveError(f"no archive in {root}; run the collector first")
+
+    def _records(self) -> list[dict[str, Any]]:
+        """Every attempt, oldest first. A record never changes, so each is read once."""
+        for path in self._root.glob("captures/*/*.json"):
+            if path not in self._record_cache:
+                try:
+                    record = json.loads(path.read_text(encoding="utf-8"))
+                    record["known_at"] = datetime.fromisoformat(record["known_at"])
+                except (ValueError, KeyError, TypeError) as e:
+                    raise ArchiveError(f"{path.name} is damaged: {type(e).__name__}") from e
+                self._record_cache[path] = record
+        return sorted(self._record_cache.values(), key=lambda r: (r["known_at"], r["snapshot_id"]))
+
+    def _snapshots(self, dimension: str, as_of: datetime) -> list[Snapshot]:
+        if as_of.tzinfo is None:
+            raise ValueError("as_of needs a time zone, for example 2026-12-13T20:00:00+05:30")
+        found = [
+            Snapshot(r["snapshot_id"], r["known_at"], r["dimension"], r["year"], r["sha256"])
+            for r in self._records()
+            if r["error"] is None and r["dimension"] == dimension and r["known_at"] <= as_of
+        ]
+        if not found:
+            raise LookupError(f"nothing had been collected for {dimension} by {as_of.astimezone(IST):%d %b %Y, %H:%M} IST")
+        return found
+
+    def _table_cells(self, snapshot: Snapshot) -> dict[str, list[Any]]:
+        """The columns we need from one table, once we know it came from the file its record names."""
+        folder = f"known_month={snapshot.known_at:%Y-%m}"
+        path = self._root / "table" / "source=vahan" / folder / f"{snapshot.id}.parquet"
+        if not path.is_file():
+            raise ArchiveError(f"{path.name} is missing from the archive")
+        try:
+            cells = pq.ParquetFile(path).read(columns=[*TABLE_COLUMNS, "source_hash"]).to_pydict()
+        except (pa.ArrowException, OSError) as e:
+            raise ArchiveError(f"{path.name} is damaged: {type(e).__name__}") from e
+        if set(cells.pop("source_hash")) - {snapshot.sha256}:
+            raise ArchiveError(f"{path.name} came from a different original file than its record says")
+        return cells
+
+    def _counts(self, snapshot: Snapshot) -> _Counts:
+        """Add up one table. It never changes, so it is read once."""
+        if snapshot.id in self._count_cache:
+            return self._count_cache[snapshot.id]
+        cells = self._table_cells(snapshot)
+        companies = maker_map() if snapshot.dimension == "maker" else None
+        counts = _Counts()
+        for name, start, complete, value in zip(*(cells[c] for c in TABLE_COLUMNS), strict=True):
+            month = f"{start:%Y-%m}"
+            counts.complete[month] = complete
+            counts.totals[month] += value
+            if companies is not None and name not in companies:
+                continue
+            key = companies[name]["nse_symbol"] if companies is not None else name
+            counts.parts.setdefault(key, {}).setdefault(month, {})[name] = value
+        self._count_cache[snapshot.id] = counts
+        return counts
+
+    def _known(self, dimension: str, as_of: datetime) -> _Known:
+        latest = {s.year: s for s in self._snapshots(dimension, as_of)}  # oldest first, so the last one wins
+        return _Known({year: (s, self._counts(s)) for year, s in latest.items()})
+
+    def overview(self, as_of: datetime) -> dict[str, Any]:
+        """Every listed company we cover, grouped by NSE sector."""
+        known = self._known("maker", as_of)
+        groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for symbol in known.names:
+            groups[sector_map()[symbol]["nse_sector"]].append(_summary(known, symbol))
+        sectors = [_sector(known, name, companies) for name, companies in groups.items()]
+        return {
+            "as_of": as_of.isoformat(),
+            "known_at": known.known_at.isoformat(),
+            "month": known.month,
+            "open_month": known.open_month,
+            "total": known.total(known.month),
+            "sectors": sorted(sectors, key=lambda s: s["value"] or 0, reverse=True),
+        }
+
+    def company(self, symbol: str, as_of: datetime) -> dict[str, Any]:
+        """One company's months, with the names and the file behind each number."""
+        known = self._known("maker", as_of)
+        if symbol not in known.names:
+            raise LookupError(f"no data for {symbol} at that time")
+        months = []
+        for month in known.months:
+            if (value := known.value(symbol, month)) is None:
+                continue
+            months.append({
+                "month": month,
+                "value": value,
+                "share": known.share(symbol, month),
+                "complete": known.complete[month],
+                "makers": [_maker(name, count) for name, count in known.parts(symbol, month).items()],
+                "snapshot": known.snapshot(month).proof(),
+            })
+        return {**_summary(known, symbol), "month": known.month, "open_month": known.open_month, "months": months}
+
+    def revisions(self, symbol: str, month: str, as_of: datetime) -> list[dict[str, Any]]:
+        """Each value we have held for one month, by when we learned it."""
+        points = []
+        for snapshot in self._snapshots("maker", as_of):
+            counts = self._counts(snapshot)
+            if parts := counts.parts.get(symbol, {}).get(month):
+                points.append({"value": sum(parts.values()), "complete": counts.complete[month],
+                               **snapshot.proof()})
+        return points
+
+    def compare(self, start: datetime, end: datetime) -> dict[str, Any]:
+        """Company counts that differ between two times, biggest change first."""
+        if start >= end:
+            raise ValueError("the first time must be earlier than the second")
+        before, after = self._known("maker", start), self._known("maker", end)
+        changes: list[dict[str, Any]] = []
+        for symbol in before.names:
+            for month in before.months:
+                old, new = before.value(symbol, month), after.value(symbol, month)
+                if old is not None and new is not None and old != new:
+                    changes.append({
+                        "symbol": symbol,
+                        "sector": sector_map()[symbol]["nse_sector"],
+                        "month": month,
+                        "before": old,
+                        "after": new,
+                        "change": _growth(new, old),
+                        "was_complete": before.complete[month],
+                    })
+        changes.sort(key=lambda c: abs(c["after"] - c["before"]), reverse=True)
+        return {"start": before.known_at.isoformat(), "end": after.known_at.isoformat(), "changes": changes}
+
+    def breakdown(self, dimension: str, as_of: datetime) -> dict[str, Any]:
+        """All registrations in India split by fuel, category, class or emission norms."""
+        if dimension not in BREAKDOWNS:
+            raise LookupError(f"no breakdown called {dimension}")
+        known = self._known(dimension, as_of)
+        finished = [m for m in known.months if known.complete[m]]
+        rows: list[dict[str, Any]] = [{
+            "name": name,
+            "value": known.value(name, known.month) or 0,
+            "share": known.share(name, known.month) or 0,
+            "year_on_year": _growth(known.value(name, known.month),
+                                    known.value(name, _months_back(known.month, 12))),
+            "series": [{"month": m, "value": known.value(name, m), "share": known.share(name, m)}
+                       for m in finished],
+        } for name in known.names]
+        rows.sort(key=lambda r: r["value"], reverse=True)
+        return {"dimension": dimension, "month": known.month, "known_at": known.known_at.isoformat(), "rows": rows}
+
+    def runs(self) -> list[dict[str, Any]]:
+        """Each time the collector ran, oldest first: what it saved, what failed and what it never tried."""
+        groups: list[list[dict[str, Any]]] = []
+        for record in self._records():
+            if not groups or record["known_at"] - groups[-1][-1]["known_at"] > RUN_GAP:
+                groups.append([])
+            groups[-1].append(record)
+        runs = []
+        for group in groups:
+            last = {(r["dimension"], r["year"]): r["error"] for r in group}  # a retry replaces the try before
+            failures = [f"{name} {year}: {error}" for (name, year), error in last.items() if error is not None]
+            runs.append({"as_of": group[-1]["known_at"].isoformat(), "saved": len(last) - len(failures),
+                         "failures": failures,
+                         "missing": [f"{name} {year}" for name, year in daily_tables(group[0]["known_at"])
+                                     if (name, year) not in last]})
+        return runs
+
+    def verify(self, snapshot_id: str) -> dict[str, Any]:
+        """Fingerprint the original file again and compare it with the one recorded when it arrived."""
+        recorded = next((r["sha256"] for r in self._records() if r["snapshot_id"] == snapshot_id), None)
+        if not recorded or not re.fullmatch(r"[0-9a-f]{64}", recorded):
+            raise LookupError(f"no original file is recorded for {snapshot_id}")
+        path = self._root / "raw" / recorded[:2] / recorded
+        computed = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+        return {"snapshot_id": snapshot_id, "recorded": recorded, "computed": computed,
+                "matches": computed == recorded}
+
+    def export(self, as_of: datetime) -> str:
+        """Every company and month as CSV, each row with when we knew it and its source file."""
+        known = self._known("maker", as_of)
+        out = io.StringIO()
+        writer = csv.writer(out, lineterminator="\n")
+        writer.writerow(["nse_symbol", "company", "isin", "nse_sector", "month", "registrations",
+                         "month_complete", "known_at", "source_sha256"])
+        for symbol in known.names:
+            sector = sector_map()[symbol]
+            for month in known.months:
+                if (value := known.value(symbol, month)) is not None:
+                    snapshot = known.snapshot(month)
+                    writer.writerow([symbol, _company_names()[symbol], sector["isin"], sector["nse_sector"], month,
+                                     value, known.complete[month], snapshot.known_at.isoformat(), snapshot.sha256])
+        return out.getvalue()
+
+
+def _maker(name: str, value: int) -> dict[str, Any]:
+    row = maker_map()[name]
+    return {"maker": name, "value": value, "relation": row["relation"], "verified": row["verified"],
+            "note": row["note"]}
+
+
+def _summary(known: _Known, symbol: str) -> dict[str, Any]:
+    month = known.month
+    value = known.value(symbol, month)
+    makers = {name for m in known.months for name, count in known.parts(symbol, m).items() if count}
+    return {
+        "symbol": symbol,
+        "name": _company_names()[symbol],
+        "isin": sector_map()[symbol]["isin"],
+        "sector": sector_map()[symbol]["nse_sector"],
+        "value": value,
+        "month_on_month": _growth(value, known.value(symbol, _months_back(month, 1))),
+        "year_on_year": _growth(value, known.value(symbol, _months_back(month, 12))),
+        "share": known.share(symbol, month),
+        "month_to_date": known.value(symbol, known.open_month),
+        "needs_check": any(maker_map()[name]["verified"] != "yes" for name in makers),
+        "trend": [known.value(symbol, m) for m in known.months if known.complete[m]],
+    }
+
+
+def _sector(known: _Known, name: str, companies: list[dict[str, Any]]) -> dict[str, Any]:
+    def total(month: str | None) -> int | None:
+        return _sum_or_none([known.value(c["symbol"], month) for c in companies])
+
+    value = total(known.month)
+    return {
+        "name": name,
+        "value": value,
+        "month_on_month": _growth(value, total(_months_back(known.month, 1))),
+        "year_on_year": _growth(value, total(_months_back(known.month, 12))),
+        "month_to_date": total(known.open_month),
+        "months": [{"month": m, "value": total(m), "complete": known.complete[m]} for m in known.months],
+        "companies": sorted(companies, key=lambda c: c["value"] or 0, reverse=True),
+    }

@@ -2,7 +2,7 @@
 
 Point-in-time alternative data on NSE/BSE-listed companies. Every number is stored with the date it was known, so you can ask what a figure looked like on a past day.
 
-Built so far: a client for Vahan (India's public vehicle-registration dashboard), an OpenBB plugin that maps vehicle makers to listed companies, and a local dashboard.
+Built so far: a client for Vahan (India's public vehicle-registration dashboard), an OpenBB plugin that maps vehicle makers to listed companies, a daily collector, and a sector dashboard on the collected data.
 
 Team members: the project plan is not in this public repo. Ask the founder for `HANDOFF.md` and `ARCHITECTURE.md`, and put them in the repo folder. Git ignores them there.
 
@@ -11,8 +11,8 @@ Team members: the project plan is not in this public repo. Ask the founder for `
 | Path | What it is |
 |---|---|
 | `CLAUDE.md` | Rules Claude Code follows in this repo. They apply to us too |
-| `openbb_vahan/` | The plugin: Vahan client, API endpoint, maker-to-company map, daily collector |
-| `dashboard/` | One-page dashboard. Needs the plugin's API running |
+| `openbb_vahan/` | The plugin: Vahan client, API endpoint, maker-to-company map, daily collector, sector dashboard |
+| `dashboard/` | The first one-page dashboard. Reads Vahan live, and needs the plugin's API running |
 | `tests/` | Tests for the plugin, on saved data |
 | `ci/`, `.github/`, `pyproject.toml` | The checks that run on GitHub, and their settings |
 | `.githooks/` | Checks on commit email and push address, on your PC |
@@ -72,7 +72,7 @@ If the wrong email gets into a merge, the check fails on `main` after the merge.
 
 | Job | What it checks |
 |---|---|
-| `lint` | Code style, with ruff |
+| `lint` | Code style, with ruff, and the dashboard page's tests |
 | `test` | Types (mypy), security (bandit), tests with coverage, and that OpenBB builds with our command. On Ubuntu and Windows |
 | `data-checks` | The company map is valid, and `probe_export.xlsx` has not changed |
 | `repo-checks` | Commit emails, and no secrets in any commit |
@@ -88,6 +88,7 @@ uv pip install --python .venv-ci --require-hashes -r ci/requirements.txt
 uv pip install --python .venv-ci --no-deps -e ./openbb_vahan
 .venv-ci\Scripts\activate
 ruff check .
+node --test tests/dashboard.test.mjs
 mypy openbb_vahan/openbb_vahan ci
 bandit -q -r openbb_vahan/openbb_vahan ci
 pytest --cov
@@ -98,7 +99,7 @@ python ci/check_commit_emails.py origin/main HEAD
 python ci/scan_secrets.py
 ```
 
-On macOS or Linux, activate with `source .venv-ci/bin/activate`. The last two look at commits, so commit first.
+On macOS or Linux, activate with `source .venv-ci/bin/activate`. The last two look at commits, so commit first. The `node` line tests the dashboard page and needs Node.js 20.19 or later.
 
 ## Run the plugin
 
@@ -155,7 +156,24 @@ Set it up once on each PC that runs the collector:
 
 Never put the password in a file, a command or a chat. To cancel it, delete the app password in the Google account.
 
-## Run the dashboard
+## Run the sector dashboard
+
+It shows the collector's archive by NSE sector. Run the collector at least once first, then:
+
+```powershell
+.venv\Scripts\python.exe -m openbb_vahan.dashboard --data-dir D:\asofdata-archive
+```
+
+Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added, repeat the `uv pip install` line above first.
+
+- **Replay:** move the slider to see only what was known at an earlier collection.
+- **What changed:** compares two collections, including late changes to finished months.
+- **Proof:** each number shows when we knew it and the fingerprint of its original file, and can check that file again.
+- **Export CSV:** every row carries its time and fingerprint.
+
+It only reads the archive, only answers on this PC, and loads nothing from the internet. It has no login, so do not put it on a network.
+
+## Run the first dashboard
 
 Start the API on port 6900 as above (the page expects that port), then open `dashboard/index.html` in a browser.
 

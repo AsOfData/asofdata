@@ -94,7 +94,8 @@ Rows carry no stock symbols or ISINs. Those change with mergers and renames, so 
 - **M&M mixes products.** M&M's rollup combines tractors, SUVs and three-wheelers. It needs a split by vehicle category before it is comparable to reported segment volumes.
 - **TATA MOTORS LTD history.** Before the October 2025 demerger, this maker's rows include passenger vehicles. Its mapping is marked `partial`.
 - **Fuel labels are raw.** Battery EVs appear as both `PURE EV` and `ELECTRIC(BOV)`. A cleaned fuel grouping is still to do.
-- **The archive is not used yet.** The endpoint and dashboard still read Vahan live, not the collector's saved copies.
+- **The endpoint still reads Vahan live.** Only the sector dashboard reads the collector's saved copies.
+- **Sectors have no history yet.** `sector_map.csv` holds each company's NSE sector and ISIN from NSE's published index list on the `checked_on` date. Replaying an earlier day still shows today's sector. NSE's terms for commercial use of these labels are not confirmed.
 - **The archive is not tamper-proof yet.** SHA-256 names show when a raw file has changed, but nothing yet signs or timestamps each day.
 - **Not yet checked against reported figures.** The next proof is predicted vs. reported volumes per listed company.
 - **Unverified mappings.** Rows with `verified` set to `no` or `partial` in `maker_map.csv` need checking.

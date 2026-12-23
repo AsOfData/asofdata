@@ -8,10 +8,12 @@ dependencies = [
     "openbb-core>=2.0.0",
     "requests",
     "beautifulsoup4",
+    "fastapi",
     "huggingface_hub>=2.8",
     "keyring",
     "openpyxl",
     "pyarrow",
+    "uvicorn",
 ]
 
 [project.entry-points."openbb_provider_extension"]

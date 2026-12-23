@@ -194,7 +194,7 @@ def _export_rows(sess: _Session, months_needed: list[str],
         raise VahanError("export did not return an Excel file")
     try:
         ws = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True).active
-    except zipfile.BadZipFile as e:
+    except (zipfile.BadZipFile, OSError) as e:  # read from memory, so never a disk error
         raise VahanError(f"export is damaged or incomplete: {e}") from e
     if ws is None:
         raise VahanError("export has no sheet")

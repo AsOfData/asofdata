@@ -9,6 +9,7 @@ dependencies = [
     "requests",
     "beautifulsoup4",
     "openpyxl",
+    "pyarrow",
 ]
 
 [project.entry-points."openbb_provider_extension"]

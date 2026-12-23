@@ -511,3 +511,25 @@ def test_run_stopped_by_a_storage_problem_still_uploads_what_was_saved(
         main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"])
     assert uploads == [("someone/archive", 1)]
     assert "Upload: 30 new files sent" in outbox[0].get_content()
+
+
+def test_email_gives_both_places_after_a_good_upload(any_table, tmp_path, outbox):
+    main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"])
+    text = outbox[0].get_content()
+    assert f"- This PC: {tmp_path.resolve()}\n" in text
+    assert "- Hugging Face (private): https://huggingface.co/datasets/someone/archive\n" in text
+
+
+def test_email_leaves_out_hugging_face_if_the_upload_failed(any_table, tmp_path, monkeypatch, outbox):
+    upload_fails(monkeypatch)
+    main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"])
+    text = outbox[0].get_content()
+    assert f"- This PC: {tmp_path.resolve()}\n" in text
+    assert "huggingface.co" not in text
+
+
+def test_email_leaves_out_hugging_face_if_it_is_not_set_up(any_table, tmp_path, outbox):
+    main(["--data-dir", str(tmp_path)])
+    text = outbox[0].get_content()
+    assert f"- This PC: {tmp_path.resolve()}\n" in text
+    assert "huggingface.co" not in text

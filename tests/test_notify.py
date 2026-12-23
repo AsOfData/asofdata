@@ -82,6 +82,19 @@ def test_report_shows_both_dates_when_a_run_passes_midnight():
     assert "Collected: 2026-12-23 23:59:30 to 2026-12-24 00:01:00 IST\n" in mail.get_content()
 
 
+def test_report_says_where_the_data_is_stored():
+    mail = build_report(STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES],
+                        stored=["This PC: D:\\archive", "Hugging Face: https://example.com/data"])
+    assert ("Failures: none\nStored in:\n- This PC: D:\\archive\n"
+            "- Hugging Face: https://example.com/data\nUpload: ") in mail.get_content()
+
+
+def test_report_does_not_claim_storage_when_nothing_was_saved():
+    mail = build_report(STARTED, FINISHED, TABLES, [result("maker", "x")], stored=["This PC: D:\\archive"])
+    assert "\nStored in: nothing was saved in this run\n" in mail.get_content()
+    assert "archive" not in mail.get_content()
+
+
 class FakeSMTP:
     """Stands in for Gmail and notes what it was asked to do."""
 

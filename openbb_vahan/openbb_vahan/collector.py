@@ -186,17 +186,20 @@ def _finish(args: argparse.Namespace, started: datetime, tables: list[tuple[str,
     print(f"{len(results) - len(failed)} of {len(tables)} tables saved")
 
     outcome: dict[str, str] = {}
+    stored = [f"This PC: {args.data_dir.resolve()}"]
     if args.hf_dataset:
         try:
             outcome["upload"] = upload(args.data_dir, args.hf_dataset)
             print(f"Upload: {outcome['upload']}")
+            stored.append(f"Hugging Face (private): https://huggingface.co/datasets/{args.hf_dataset}")
         except UploadError as e:
             outcome["upload_error"] = str(e)
             print(f"UPLOAD FAILED: {e}", file=sys.stderr)
 
     emailed = True
     try:
-        notify.send(notify.build_report(started, datetime.now(IST), tables, results, stopped, **outcome))
+        notify.send(notify.build_report(started, datetime.now(IST), tables, results, stopped,
+                                        stored=stored, **outcome))
     except (OSError, ValueError, KeyringError, notify.EmailNotSet) as e:  # SMTP errors are OSErrors
         emailed = False
         print(f"EMAIL NOT SENT: {type(e).__name__}: {e}", file=sys.stderr)

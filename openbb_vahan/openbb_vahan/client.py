@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -171,7 +172,8 @@ def _month_columns(sheet: list[list[str]], months_needed: list[str]) -> dict[str
     return month_cols
 
 
-def _export_rows(sess: _Session, months_needed: list[str]) -> tuple[list[dict], str, int]:
+def _export_rows(sess: _Session, months_needed: list[str],
+                 on_export: Callable[[bytes], None] | None = None) -> tuple[list[dict], str, int]:
     """Download the results table as .xlsx and return month cells.
 
     Every month in `months_needed` must have a column.
@@ -186,11 +188,13 @@ def _export_rows(sess: _Session, months_needed: list[str]) -> tuple[list[dict], 
     data["groupingTable:xls"] = "groupingTable:xls"
     r = sess.s.post(sess.action, data=data, timeout=sess.timeout)
     r.raise_for_status()
+    if on_export:
+        on_export(r.content)
     if not r.content.startswith(b"PK"):
         raise VahanError("export did not return an Excel file")
     try:
         ws = openpyxl.load_workbook(io.BytesIO(r.content), read_only=True).active
-    except zipfile.BadZipFile as e:
+    except (zipfile.BadZipFile, OSError) as e:  # read from memory, so never a disk error
         raise VahanError(f"export is damaged or incomplete: {e}") from e
     if ws is None:
         raise VahanError("export has no sheet")
@@ -215,17 +219,20 @@ def _export_rows(sess: _Session, months_needed: list[str]) -> tuple[list[dict], 
 
 
 def fetch_month_wise(dimension: str = "maker", year: int | None = None,
-                     state: str = "-1", use_cache: bool = True) -> VahanTable:
+                     state: str = "-1", use_cache: bool = True,
+                     on_export: Callable[[bytes], None] | None = None) -> VahanTable:
     """Registrations by `dimension` x month for one calendar year.
 
     state: two-letter state code from the dashboard (e.g. "MH"), or "-1" for all states.
+    on_export: called with the exact bytes of the Excel export, before they are read, so a
+        caller can keep them even if reading fails. Always reads the site, never the cache.
     """
     if dimension not in DIMENSIONS:
         raise ValueError(f"dimension must be one of {sorted(DIMENSIONS)}")
     now = datetime.now(IST)
     year = year or now.year
     key = (dimension, year, state)
-    if use_cache and key in _cache and time.time() - _cache[key][0] < CACHE_SECONDS:
+    if use_cache and on_export is None and key in _cache and time.time() - _cache[key][0] < CACHE_SECONDS:
         return _cache[key][1]
 
     sess = _Session()
@@ -262,7 +269,7 @@ def fetch_month_wise(dimension: str = "maker", year: int | None = None,
     # so use the dashboard's own Excel export, which carries every row.
     # Later months of the current year may be absent; every month so far may not.
     months_needed = MONTHS if year < now.year else MONTHS[: now.month]
-    rows, title, seen = _export_rows(sess, months_needed)
+    rows, title, seen = _export_rows(sess, months_needed, on_export)
     if seen != row_count:
         raise VahanError(f"table says {row_count} rows, export had {seen}")
 

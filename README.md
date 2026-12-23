@@ -11,7 +11,7 @@ Team members: the project plan is not in this public repo. Ask the founder for `
 | Path | What it is |
 |---|---|
 | `CLAUDE.md` | Rules Claude Code follows in this repo. They apply to us too |
-| `openbb_vahan/` | The plugin: Vahan client, API endpoint, maker-to-company map |
+| `openbb_vahan/` | The plugin: Vahan client, API endpoint, maker-to-company map, daily collector |
 | `dashboard/` | One-page dashboard. Needs the plugin's API running |
 | `tests/` | Tests for the plugin, on saved data |
 | `ci/`, `.github/`, `pyproject.toml` | The checks that run on GitHub, and their settings |
@@ -126,6 +126,18 @@ macOS or Linux:
 Leave it running and open http://127.0.0.1:6900/docs. To try it: http://127.0.0.1:6900/api/v1/vahan/registrations?provider=vahan&symbol=MARUTI&rollup=true
 
 The first read of a table takes about 10 seconds. A warning about `numpy` and `pandas` is harmless here.
+
+## Run the daily collector
+
+Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
+
+```powershell
+.venv\Scripts\python.exe -m openbb_vahan.collector --data-dir D:\asofdata-archive
+```
+
+If you set up `.venv` before the collector was added, repeat the `uv pip install` line above first: it needs `pyarrow`.
+
+Use a data folder outside this repo, on a disk that is backed up. The command exits with 1 if any table could not be saved. What it saves is described in [openbb_vahan/README.md](openbb_vahan/README.md#daily-collector).
 
 ## Run the dashboard
 

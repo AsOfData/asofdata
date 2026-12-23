@@ -220,3 +220,25 @@ def test_a_test_that_uses_the_network_fails(no_network):
         requests.get("https://vahan.parivahan.gov.in/", timeout=5)
     assert no_network == ["vahan.parivahan.gov.in"]
     no_network.clear()
+
+
+def test_raw_export_is_handed_over_exactly_as_served(site):
+    got = []
+    fetch_month_wise("maker", 2026, on_export=got.append)
+    assert got == [EXPORT.read_bytes()]
+
+
+def test_raw_export_is_handed_over_even_when_it_cannot_be_read(site):
+    """A layout change must not cost us that day's copy."""
+    site.export = b"<html>Session expired</html>"
+    got = []
+    with pytest.raises(VahanError, match="did not return an Excel file"):
+        fetch_month_wise("maker", 2026, on_export=got.append)
+    assert got == [b"<html>Session expired</html>"]
+
+
+def test_asking_for_the_raw_export_skips_the_cache(site):
+    fetch_month_wise("maker", 2026)
+    got = []
+    fetch_month_wise("maker", 2026, on_export=got.append)
+    assert len(got) == 1

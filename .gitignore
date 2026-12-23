@@ -9,6 +9,9 @@ HANDOFF.md
 ARCHITECTURE.md
 mockup/
 
+# Collected data does not belong in the repo
+/data/
+
 # Made by the checks
 .coverage
 .mypy_cache/

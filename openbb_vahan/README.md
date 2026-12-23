@@ -56,6 +56,7 @@ A read stops with a clear error, instead of returning partial data, if the page 
 
 - Files are only added. The code never changes or replaces one.
 - A failed table is tried three times, 30 seconds apart. The others still run, and the command exits with 1.
+- Every run ends with an email report. The [main README](../README.md#the-email-after-each-run) has the set-up.
 - Each Parquet file is a full copy of its table. To see the data as of a time, take the latest `snapshot_id` with `known_at` at or before that time, for each `dimension` and year. Do not pick the latest row per `entity`: that would bring back names Vahan has since removed.
 
 ### Columns

@@ -135,9 +135,25 @@ Vahan overwrites old counts, so a day that is not saved cannot be fetched again.
 .venv\Scripts\python.exe -m openbb_vahan.collector --data-dir D:\asofdata-archive
 ```
 
-If you set up `.venv` before the collector was added, repeat the `uv pip install` line above first: it needs `pyarrow`.
+If you set up `.venv` before the collector was added, repeat the `uv pip install` line above first: it needs `pyarrow` and `keyring`.
 
-Use a data folder outside this repo, on a disk that is backed up. The command exits with 1 if any table could not be saved. What it saves is described in [openbb_vahan/README.md](openbb_vahan/README.md#daily-collector).
+Use a data folder outside this repo, on a disk that is backed up. The command exits with 1 if any table could not be saved, and 2 if everything was saved but the email failed. What it saves is described in [openbb_vahan/README.md](openbb_vahan/README.md#daily-collector).
+
+### The email after each run
+
+Every run ends by emailing `asofdata@gmail.com` the collection time, the number of tables saved, and the reason for any failure. The email goes out after the data is saved, so an email problem never loses a day. If the PC is off or the run is killed, no email comes, so a missing email also means something is wrong.
+
+Set it up once on each PC that runs the collector:
+
+1. Sign in to the Google account as `asofdata@gmail.com` and turn on 2-Step Verification.
+2. Create an app password at https://myaccount.google.com/apppasswords. Do not use the account's normal password.
+3. Save it in Windows Credential Manager, as the same Windows user that will run the collector. It asks for the password and does not show it:
+
+```powershell
+.venv\Scripts\python.exe -m keyring set asofdata-collector asofdata@gmail.com
+```
+
+Never put the password in a file, a command or a chat. To cancel it, delete the app password in the Google account.
 
 ## Run the dashboard
 

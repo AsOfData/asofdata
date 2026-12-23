@@ -1,0 +1,60 @@
+"""Email a report of each collector run, through Gmail.
+
+The password is a Gmail app password kept in this PC's own password store, never in a file here.
+"""
+
+from __future__ import annotations
+
+import smtplib
+from datetime import datetime
+from email.message import EmailMessage
+from typing import Any
+
+import keyring
+
+ADDRESS = "asofdata@gmail.com"  # sends the report, and receives it
+KEYRING_SERVICE = "asofdata-collector"
+TIMEOUT_SECONDS = 30
+
+
+class EmailNotSet(RuntimeError):
+    """This PC has no email password saved."""
+
+
+def build_report(started: datetime, finished: datetime, tables: list[tuple[str, int]],
+                 results: list[dict[str, Any]], stopped: str | None = None) -> EmailMessage:
+    """Describe a run. `results` has one record per table tried, in the order of `tables`.
+
+    stopped: why the run ended early, if it did. The next table in line is where it stopped.
+    """
+    saved = sum(r["error"] is None for r in results)
+    failures = [f"- {r['dimension']} {r['year']}: {r['error']}" for r in results if r["error"] is not None]
+    if stopped is not None:
+        reasons = [f"the run stopped here: {stopped}"] + ["not tried"] * len(tables)
+        left = tables[len(results):]
+        failures += [f"- {name} {year}: {why}" for (name, year), why in zip(left, reasons, strict=False)]
+
+    end_format = "%H:%M:%S" if started.date() == finished.date() else "%Y-%m-%d %H:%M:%S"
+    status = "FAILED" if failures else "OK"
+    message = EmailMessage()
+    message["Subject"] = (
+        f"Vahan collector {status}: {saved} of {len(tables)} tables saved, {started:%Y-%m-%d}"
+    )
+    message["From"] = message["To"] = ADDRESS
+    message.set_content("\n".join([
+        f"Collected: {started:%Y-%m-%d %H:%M:%S} to {finished.strftime(end_format)} IST",
+        f"Tables saved: {saved} of {len(tables)}",
+        *(["Failures:", *failures] if failures else ["Failures: none"]),
+    ]) + "\n")
+    return message
+
+
+def send(message: EmailMessage) -> None:
+    """Send through Gmail, over an encrypted connection."""
+    app_password = keyring.get_password(KEYRING_SERVICE, ADDRESS)
+    if not app_password:
+        raise EmailNotSet(f"no password saved; run: python -m keyring set {KEYRING_SERVICE} {ADDRESS}")
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=TIMEOUT_SECONDS) as gmail:
+        # Google shows it in groups with spaces, which are not part of it.
+        gmail.login(ADDRESS, "".join(app_password.split()))
+        gmail.send_message(message)

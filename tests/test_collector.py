@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import smtplib
 import zipfile
 from datetime import date, datetime
 
@@ -10,12 +11,14 @@ import openpyxl
 import pyarrow.parquet as pq
 import pytest
 import requests
+from keyring.errors import KeyringError
 
 from conftest import EXPORT, EXPORT_ROWS, Reply
-from openbb_vahan import client, collector
+from openbb_vahan import client, collector, notify
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import DIMENSIONS, IST
 from openbb_vahan.collector import collect, daily_tables, main
+from openbb_vahan.notify import EmailNotSet
 
 NOW = datetime(2026, 12, 13, 16, 22, 5, 123456, tzinfo=IST)
 MAKER = [("maker", 2026)]
@@ -36,6 +39,14 @@ def clock(monkeypatch):
     monkeypatch.setattr(client, "datetime", Clock)
     monkeypatch.setattr(collector, "datetime", Clock)
     return Clock
+
+
+@pytest.fixture(autouse=True)
+def outbox(monkeypatch):
+    """Catch every email, so no test can send one."""
+    sent = []
+    monkeypatch.setattr(notify, "send", sent.append)
+    return sent
 
 
 @pytest.fixture
@@ -353,3 +364,72 @@ def test_empty_table_is_believed_only_in_january_of_its_year(
     else:
         assert "table is empty" in result["error"]
     assert len(list(tmp_path.glob("table/**/*.parquet"))) == believable
+
+
+def test_good_run_is_reported_by_email(any_table, tmp_path, outbox):
+    main(["--data-dir", str(tmp_path)])
+    [mail] = outbox
+    assert mail["Subject"] == "Vahan collector OK: 10 of 10 tables saved, 2026-12-13"
+
+
+def test_run_with_failures_is_reported_by_email(site, tmp_path, monkeypatch, outbox):
+    monkeypatch.setattr(collector, "daily_tables", lambda today: [("fuel", 2026), ("maker", 2026)])
+    monkeypatch.setattr(collector.time, "sleep", lambda s: None)
+    main(["--data-dir", str(tmp_path)])
+    [mail] = outbox
+    assert "Tables saved: 1 of 2" in mail.get_content()
+    assert "- fuel 2026: VahanError: asked for" in mail.get_content()
+
+
+def test_run_stopped_by_a_storage_problem_is_reported_before_it_fails(
+    any_table, tmp_path, monkeypatch, outbox
+):
+    real = collector.save_raw
+    saved = []
+
+    def fills_up(root, content):
+        if saved:
+            raise OSError("disk full")
+        saved.append(content)
+        return real(root, content)
+
+    monkeypatch.setattr(collector, "save_raw", fills_up)
+    with pytest.raises(OSError, match="disk full"):
+        main(["--data-dir", str(tmp_path)])
+    [mail] = outbox
+    assert "Tables saved: 1 of 10" in mail.get_content()
+    assert "the run stopped here: OSError: disk full" in mail.get_content()
+
+
+def test_email_is_sent_only_after_everything_is_saved(any_table, tmp_path, monkeypatch):
+    on_disk = []
+    monkeypatch.setattr(notify, "send", lambda mail: on_disk.append((len(records(tmp_path)),
+                                                                     len(list(tmp_path.glob("table/**/*.parquet"))))))
+    main(["--data-dir", str(tmp_path)])
+    assert on_disk == [(10, 10)]
+
+
+@pytest.mark.parametrize(
+    "problem", [smtplib.SMTPAuthenticationError(535, b"rejected"), OSError("no internet"), KeyringError("locked"),
+                EmailNotSet("no password saved")]
+)
+def test_email_problem_keeps_the_data_but_is_not_hidden(any_table, tmp_path, monkeypatch, capsys, problem):
+    def broken(mail):
+        raise problem
+
+    monkeypatch.setattr(notify, "send", broken)
+    assert main(["--data-dir", str(tmp_path)]) == 2
+    assert len(records(tmp_path)) == 10
+    printed = capsys.readouterr()
+    assert "10 of 10 tables saved" in printed.out
+    assert f"EMAIL NOT SENT: {type(problem).__name__}" in printed.err
+
+
+def test_failed_table_outranks_a_failed_email(site, tmp_path, monkeypatch):
+    def broken(mail):
+        raise OSError("no internet")
+
+    monkeypatch.setattr(notify, "send", broken)
+    monkeypatch.setattr(collector, "daily_tables", lambda today: [("fuel", 2026)])
+    monkeypatch.setattr(collector.time, "sleep", lambda s: None)
+    assert main(["--data-dir", str(tmp_path)]) == 1

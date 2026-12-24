@@ -11,7 +11,7 @@ Team members: the project plan is not in this public repo. Ask the founder for `
 | Path | What it is |
 |---|---|
 | `CLAUDE.md` | Rules Claude Code follows in this repo. They apply to us too |
-| `openbb_vahan/` | The plugin: Vahan client, API endpoint, maker-to-company map, daily collector, sector dashboard |
+| `openbb_vahan/` | The plugin: Vahan client, API endpoint, maker-to-company map, daily collector and its schedule, sector dashboard |
 | `dashboard/` | The first one-page dashboard. Reads Vahan live, and needs the plugin's API running |
 | `tests/` | Tests for the plugin, on saved data |
 | `ci/`, `.github/`, `pyproject.toml` | The checks that run on GitHub, and their settings |
@@ -174,6 +174,36 @@ Set it up once on each PC that runs the collector:
 ```
 
 Never put the password in a file, a command or a chat. To cancel it, delete the app password in the Google account.
+
+### Run it every evening by itself (Windows)
+
+Vahan data for the main archive is collected by one PC only. On that PC, set up the email and Hugging Face login above first. Then make a separate copy of `main` with its own Python, so that work in your usual folder cannot break the daily run:
+
+```powershell
+git clone https://github.com/AsOfData/asofdata.git $HOME\asofdata-collector
+cd $HOME\asofdata-collector
+uv venv --python 3.11 .venv
+uv pip install --require-hashes -r ci/requirements.txt
+uv pip install --no-deps --reinstall-package openbb-vahan ./openbb_vahan
+.venv\Scripts\python.exe -m openbb_vahan.schedule install --data-dir D:\asofdata-archive --hf-dataset OWNER/NAME
+```
+
+- **When:** every day at 8 pm IST. It looks again at 9, 10 and 11 pm, and collects only if that evening's tables are not all saved yet. A run you started by hand after 8 pm counts.
+- **If the PC was off or asleep at 8 pm:** it runs soon after the PC is next on. Those figures are saved with the time they were really collected.
+- **You must be signed in to Windows.** A locked screen is fine. The email password and Hugging Face login are readable only while you are signed in.
+- **No window opens.** What each run printed is in `logs` in the data folder, one file per month. Logs are not uploaded.
+- **Keep a VPN off in the evening.** Vahan may not answer through one. Each try that fails sends its own email, so a bad evening can send up to four.
+- A failed upload alone is not tried again the same evening. The next collection sends what is missing.
+
+Check it, start it now, or remove it:
+
+```powershell
+Get-ScheduledTaskInfo "AsOfData collector"
+Start-ScheduledTask "AsOfData collector"
+Unregister-ScheduledTask "AsOfData collector"
+```
+
+After a merge that changes the collector, update the copy: `git pull` there, then repeat the two `uv pip install` lines. The task itself stays as it is.
 
 ## Run the sector dashboard
 

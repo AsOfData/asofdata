@@ -1,6 +1,7 @@
 """Sector dashboard: a web page on this PC that reads the collector's archive.
 
 Run it with: python -m openbb_vahan.dashboard --data-dir PATH
+or, for the copy on Hugging Face: python -m openbb_vahan.dashboard --hf-dataset OWNER/NAME
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
+from openbb_vahan.cloud import CloudCopy, cache_folder, is_dataset_name
 from openbb_vahan.feeds import FEEDS, VAHAN, Feed
 from openbb_vahan.insights import Archive
 
@@ -100,8 +102,8 @@ def _answer_with(status: int) -> Callable[[Request, Exception], JSONResponse]:
     return handler
 
 
-def create_app(root: Path, feeds: dict[str, Feed] = FEEDS) -> FastAPI:
-    """The dashboard for one archive folder."""
+def create_app(root: Path, feeds: dict[str, Feed] = FEEDS, cloud: CloudCopy | None = None) -> FastAPI:
+    """The dashboard for one archive folder, filled from Hugging Face if `cloud` is given."""
     # Windows can have .js registered as plain text, which browsers refuse to run.
     mimetypes.add_type("text/javascript", ".js")
     app = FastAPI(title="AsOfData dashboard", docs_url=None, redoc_url=None, openapi_url=None)
@@ -118,7 +120,7 @@ def create_app(root: Path, feeds: dict[str, Feed] = FEEDS) -> FastAPI:
         response.headers["Cache-Control"] = "no-cache"
         return response
 
-    app.state.archives = {key: Archive(root, feed) for key, feed in feeds.items()}
+    app.state.archives = {key: Archive(root, feed, cloud) for key, feed in feeds.items()}
     app.include_router(_routes(feeds, app.state.archives))
     app.mount("/", StaticFiles(directory=STATIC, html=True))
     return app
@@ -127,11 +129,20 @@ def create_app(root: Path, feeds: dict[str, Feed] = FEEDS) -> FastAPI:
 def main(argv: list[str] | None = None) -> int:
     """Serve the dashboard until stopped. Returns 1 if there is no archive to show."""
     parser = argparse.ArgumentParser(description="Show the archive as a sector dashboard on this PC.")
-    parser.add_argument("--data-dir", type=Path, required=True, help="folder that holds the archive")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--data-dir", type=Path, help="folder that holds the archive")
+    source.add_argument("--hf-dataset", metavar="OWNER/NAME", help="Hugging Face dataset that holds the archive")
     parser.add_argument("--port", type=int, default=PORT)
     args = parser.parse_args(argv)
+    if args.hf_dataset and not is_dataset_name(args.hf_dataset):
+        parser.error("--hf-dataset must look like OWNER/NAME")
     try:
-        app = create_app(args.data_dir)
+        if args.hf_dataset:
+            print(f"Loading records from {args.hf_dataset}. The first time takes longest.")
+            cloud = CloudCopy(args.hf_dataset, cache_folder(args.hf_dataset))
+            app = create_app(cloud.folder, cloud=cloud)
+        else:
+            app = create_app(args.data_dir)
     except ArchiveError as e:
         print(e, file=sys.stderr)
         return 1

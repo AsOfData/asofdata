@@ -77,7 +77,7 @@ async function loadDesk(overview) {
 
 const held = ({ status }) => (status ? `${monthName(status.first_month)} to ${monthName(status.last_month)}` : '–')
 const health = ({ status, problem }) => {
-  if (problem) return h('span', { class: 'badge warn', title: problem }, '! damaged')
+  if (problem) return h('span', { class: 'badge warn', title: problem }, '! cannot be read')
   if (!status) return h('span', { class: 'sub' }, 'not collected yet')
   return status.complete ? h('span', { class: 'good' }, '✓ complete') : h('span', { class: 'badge warn' }, '! last run incomplete')
 }
@@ -137,7 +137,7 @@ function drawCompany(page, revisions) {
         revisions.length < 2 ? empty('Needs at least two collections. Each daily run adds a point.')
           : [lineChart({ labels: revisions.map((r) => shortDay(r.known_at)), series: [{ name: 'Count we held', color: 'var(--series-1)', values }], exact: number, format: (v) => number(Math.round(v)), fromZero: false, step: true, label: 'Value by collection time' }),
             note(`${moved === 0 ? 'No change' : `${moved > 0 ? '+' : ''}${number(moved)} (${signed(moved / values[0], 2)})`} between the first and last collection. The scale does not start at zero.`)]),
-      panel(`Proof for ${monthName(month.month)}`, proof(month), note('This fingerprints the source’s original file on this PC again. It does not yet carry an outside timestamp.'))),
+      panel(`Proof for ${monthName(month.month)}`, proof(month), note('This fingerprints the saved copy of the source’s original file again. It does not yet carry an outside timestamp.'))),
     panel(`Names counted for ${page.symbol} in ${monthName(state.month)}`, table([[feed.source_name, ''], [feed.measure, 'num'], ['Link', ''], ['Checked', ''], ['Note', '']],
       month.makers.map((m) => h('tr', {}, h('td', {}, m.maker), h('td', { class: 'num' }, number(m.value)), h('td', {}, m.relation.replace('_', ' ')),
         h('td', {}, m.verified === 'yes' ? 'yes' : h('span', { class: 'badge warn' }, `! ${m.verified}`)), h('td', { class: 'wrap' }, m.note))))),

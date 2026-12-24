@@ -69,6 +69,16 @@ With `--hf-dataset OWNER/NAME`, each run then copies `raw/`, `table/` and `captu
 - After an upload it compares every local file, not only the new ones, and reports success only if all match. Hugging Face gives a SHA-256 for large files. For small ones it gives only a Git id, usually SHA-1, which is reliable for spotting damage but weaker against deliberate forgery.
 - A passing problem is tried three times, 30 seconds apart. Each run compares the whole archive, so the next one sends anything still missing.
 
+### Reading from Hugging Face
+
+With `--hf-dataset OWNER/NAME`, the dashboard shows the dataset instead of a folder on the PC:
+
+- It downloads a file the first time it is needed, checks it against Hugging Face's fingerprint, and keeps it in `.cache/asofdata` in your user folder. That is only a cache, so it is safe to delete.
+- It keeps every record there, but only the tables you have looked at. A new day costs one short list and that day's records, however many days came before. The first start on a PC loads every record, so it takes longer as the archive grows. If interrupted, it carries on where it stopped.
+- It looks for new collections at most once a minute.
+- If Hugging Face cannot be read, it says so instead of showing old numbers. If an earlier record was changed or deleted there, it says that too.
+- **Verify** downloads the original file again each time.
+
 ### Columns
 
 | Column | Meaning |

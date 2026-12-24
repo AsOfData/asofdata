@@ -67,6 +67,7 @@ With `--hf-dataset OWNER/NAME`, each run then copies `raw/`, `table/` and `captu
 - It only adds files. If a path there has different content, it stops and sends nothing.
 - All new files go in one commit. The commit is refused if the dataset changed after we compared, so nothing can be overwritten.
 - After an upload it compares every local file, not only the new ones, and reports success only if all match. Hugging Face gives a SHA-256 for large files. For small ones it gives only a Git id, usually SHA-1, which is reliable for spotting damage but weaker against deliberate forgery.
+- It remembers each file's fingerprint in `.fingerprints.json` in the data folder, so it does not read the whole archive every time. It reads a file again if its size or date changed, or after 30 days, to find silent disk damage. Every file is still compared with Hugging Face on every run. The notes are never uploaded, and are made again if deleted.
 - A passing problem is tried three times, 30 seconds apart. Each run compares the whole archive, so the next one sends anything still missing.
 
 ### Columns

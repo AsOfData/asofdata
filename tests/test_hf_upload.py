@@ -1,6 +1,9 @@
 """Copying the archive to Hugging Face: only add, one commit, and check every file."""
 
 import hashlib
+import json
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx2
@@ -98,7 +101,9 @@ def root(tmp_path):
 
 
 def local(root):
-    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+    """The archive itself, without the uploader's own notes."""
+    files = {p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.is_file()}
+    return {name: p.read_bytes() for name, p in files.items() if name != hf_upload.NOTES}
 
 
 def no_wait(seconds):
@@ -258,3 +263,149 @@ def test_empty_archive_is_not_a_success(hub, tmp_path):
     """Most likely the wrong folder."""
     with pytest.raises(UploadError, match="no archive files"):
         upload(tmp_path, DATASET, sleep=no_wait)
+
+
+DAY = 24 * 60 * 60
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock the test can move."""
+    now = SimpleNamespace(time=1_800_000_000.0)
+    monkeypatch.setattr(hf_upload.time, "time", lambda: now.time)
+    return now
+
+
+@pytest.fixture
+def reads(root, monkeypatch):
+    """The archive files that were opened and read, by path in the archive."""
+    seen = []
+    real = Path.read_bytes
+
+    def read_bytes(path):
+        if path.is_relative_to(root):
+            seen.append(path.relative_to(root).as_posix())
+        return real(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    return seen
+
+
+def damage_silently(path):
+    """Change the content but not the size or date, as a failing disk would."""
+    before = path.stat()
+    path.write_bytes(b"?" * before.st_size)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
+def test_each_file_is_read_once_to_compare_it(hub, root, reads):
+    upload(root, DATASET)
+    assert sorted(reads) == sorted({BIG_PATH, "captures/2026-12-23/a.json", "table/source=vahan/a.parquet"})
+
+
+def test_next_run_reads_only_the_new_file(hub, root, reads):
+    upload(root, DATASET)
+    write_once(root / "captures" / "2026-12-24" / "b.json", b"{ }\n")
+    reads.clear()
+    assert upload(root, DATASET) == "1 new files sent, all 4 checked"
+    assert reads == ["captures/2026-12-24/b.json"]
+
+
+@pytest.mark.parametrize("path", ["captures/2026-12-23/a.json", BIG_PATH])
+def test_file_changed_on_hugging_face_is_found_without_reading_ours(hub, root, reads, path):
+    upload(root, DATASET)
+    hub.files[path] = b"?" * len(hub.files[path])
+    reads.clear()
+    with pytest.raises(UploadError, match=f"different content.*{path}"):
+        upload(root, DATASET, sleep=no_wait)
+    assert reads == []
+
+
+def test_file_with_a_new_date_is_read_again(hub, root):
+    upload(root, DATASET)
+    path = root / "captures" / "2026-12-23" / "a.json"
+    before = path.stat()
+    path.write_bytes(b"?" * before.st_size)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+    with pytest.raises(UploadError, match="different content"):
+        upload(root, DATASET, sleep=no_wait)
+
+
+def test_file_with_a_new_size_is_read_again(hub, root):
+    upload(root, DATASET)
+    path = root / "captures" / "2026-12-23" / "a.json"
+    before = path.stat()
+    path.write_bytes(b"longer than before")
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(UploadError, match="different content"):
+        upload(root, DATASET, sleep=no_wait)
+
+
+@pytest.mark.parametrize("pattern", ["raw/*/*", "captures/*/*"])
+def test_silent_damage_is_found_within_30_days(hub, root, clock, pattern):
+    upload(root, DATASET)
+    [path] = root.glob(pattern)
+    damage_silently(path)
+    clock.time += 30 * DAY
+    with pytest.raises(UploadError, match="damaged|different content"):
+        upload(root, DATASET, sleep=no_wait)
+
+
+def test_the_30_days_count_from_the_last_read_not_the_last_run(hub, root, clock, reads):
+    upload(root, DATASET)
+    clock.time += 20 * DAY
+    upload(root, DATASET)
+    reads.clear()
+    clock.time += 10 * DAY
+    upload(root, DATASET)
+    assert len(reads) == 3
+
+
+def test_read_dates_in_the_future_are_not_trusted(hub, root, clock, reads):
+    """The PC's clock was wrong once, then corrected."""
+    upload(root, DATASET)
+    reads.clear()
+    clock.time -= 400 * DAY
+    upload(root, DATASET)
+    assert len(reads) == 3
+
+
+@pytest.mark.parametrize("notes", ["", "{half", "[]", '{"captures/2026-12-23/a.json": 5}',
+                                   '{"captures/2026-12-23/a.json": {"size": 3}}'])
+def test_unreadable_notes_are_made_again(hub, root, reads, notes):
+    upload(root, DATASET)
+    (root / hf_upload.NOTES).write_text(notes)
+    reads.clear()
+    assert upload(root, DATASET) == "0 new files sent, all 3 checked"
+    assert len(reads) == 3
+    assert len(json.loads((root / hf_upload.NOTES).read_text())) == 3
+
+
+def test_notes_that_cannot_be_saved_do_not_stop_the_upload(hub, root):
+    (root / hf_upload.NOTES).mkdir()
+    assert upload(root, DATASET) == "3 new files sent, all 3 checked"
+    assert sorted(p.name for p in root.iterdir()) == sorted([hf_upload.NOTES, "captures", "raw", "table"])
+
+
+def test_folder_that_takes_no_new_files_does_not_stop_the_upload(hub, root, monkeypatch):
+    def refuse(**kwargs):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(hf_upload.tempfile, "mkstemp", refuse)
+    assert upload(root, DATASET, sleep=no_wait) == "3 new files sent, all 3 checked"
+
+
+def test_failed_upload_keeps_the_notes(hub, root, reads):
+    hub.problems = [http_error(503)]
+    with pytest.raises(UploadError):
+        upload(root, DATASET, attempts=1)
+    reads.clear()
+    assert upload(root, DATASET) == "3 new files sent, all 3 checked"
+    assert reads == []
+
+
+def test_notes_stay_on_this_pc(hub, root):
+    upload(root, DATASET)
+    upload(root, DATASET)
+    assert (root / hf_upload.NOTES).is_file()
+    assert hf_upload.NOTES not in hub.files

@@ -9,6 +9,7 @@ dependencies = [
     "requests",
     "beautifulsoup4",
     "fastapi",
+    "huggingface_hub>=2.8",
     "keyring",
     "openpyxl",
     "pyarrow",

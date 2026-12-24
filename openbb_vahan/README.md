@@ -59,6 +59,16 @@ A read stops with a clear error, instead of returning partial data, if the page 
 - Every run ends with an email report. The [main README](../README.md#the-email-after-each-run) has the set-up.
 - Each Parquet file is a full copy of its table. To see the data as of a time, take the latest `snapshot_id` with `known_at` at or before that time, for each `dimension` and year. Do not pick the latest row per `entity`: that would bring back names Vahan has since removed.
 
+### Copy on Hugging Face
+
+With `--hf-dataset OWNER/NAME`, each run then copies `raw/`, `table/` and `captures/` to that dataset, with the same paths:
+
+- It stops unless Hugging Face says the dataset is private.
+- It only adds files. If a path there has different content, it stops and sends nothing.
+- All new files go in one commit. The commit is refused if the dataset changed after we compared, so nothing can be overwritten.
+- After an upload it compares every local file, not only the new ones, and reports success only if all match. Hugging Face gives a SHA-256 for large files. For small ones it gives only a Git id, usually SHA-1, which is reliable for spotting damage but weaker against deliberate forgery.
+- A passing problem is tried three times, 30 seconds apart. Each run compares the whole archive, so the next one sends anything still missing.
+
 ### Columns
 
 | Column | Meaning |

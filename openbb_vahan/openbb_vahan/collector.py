@@ -37,6 +37,7 @@ from openbb_vahan.client import (
     VahanTable,
     fetch_month_wise,
 )
+from openbb_vahan.hf_upload import UploadError, upload
 
 SOURCE = "vahan"
 STATE = "ALL"
@@ -176,28 +177,50 @@ def collect(root: Path, tables: list[tuple[str, int]], attempts: int = 3, wait: 
     return results
 
 
-def _report(started: datetime, tables: list[tuple[str, int]], results: list[dict[str, Any]],
-            stopped: str | None = None) -> bool:
-    """Print and email how the run went. False if the email failed, which never undoes the run."""
+def _finish(args: argparse.Namespace, started: datetime, tables: list[tuple[str, int]],
+            results: list[dict[str, Any]], stopped: str | None = None) -> int:
+    """Upload what was saved, then print and email how the run went. Returns the exit code."""
     failed = [r for r in results if r["error"] is not None]
     for r in failed:
         print(f"FAILED {r['dimension']} {r['year']}: {r['error']}", file=sys.stderr)
     print(f"{len(results) - len(failed)} of {len(tables)} tables saved")
+
+    outcome: dict[str, str] = {}
+    stored = [f"This PC: {args.data_dir.resolve()}"]
+    if args.hf_dataset:
+        try:
+            outcome["upload"] = upload(args.data_dir, args.hf_dataset)
+            print(f"Upload: {outcome['upload']}")
+            stored.append(f"Hugging Face (private): https://huggingface.co/datasets/{args.hf_dataset}")
+        except UploadError as e:
+            outcome["upload_error"] = str(e)
+            print(f"UPLOAD FAILED: {e}", file=sys.stderr)
+
+    emailed = True
     try:
-        notify.send(notify.build_report(started, datetime.now(IST), tables, results, stopped))
+        notify.send(notify.build_report(started, datetime.now(IST), tables, results, stopped,
+                                        stored=stored, **outcome))
     except (OSError, ValueError, KeyringError, notify.EmailNotSet) as e:  # SMTP errors are OSErrors
+        emailed = False
         print(f"EMAIL NOT SENT: {type(e).__name__}: {e}", file=sys.stderr)
-        return False
-    return True
+
+    if failed:
+        return 1
+    if "upload_error" in outcome:
+        return 3
+    return 0 if emailed else 2
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Collect the daily tables, then email a report.
+    """Collect the daily tables, upload them if asked, then email a report.
 
-    Returns 1 if any table could not be saved, or 2 if only the email failed.
+    Returns 1 if any table could not be saved, 3 if they were saved but not uploaded,
+    or 2 if only the email failed.
     """
     parser = argparse.ArgumentParser(description="Save today's Vahan tables to an append-only archive.")
     parser.add_argument("--data-dir", type=Path, required=True, help="folder that holds the archive")
+    parser.add_argument("--hf-dataset", metavar="OWNER/NAME",
+                        help="private Hugging Face dataset to copy the archive to")
     args = parser.parse_args(argv)
 
     started = datetime.now(IST)
@@ -207,12 +230,9 @@ def main(argv: list[str] | None = None) -> int:
         for table in tables:
             results += collect(args.data_dir, [table], sleep=time.sleep)
     except Exception as e:
-        _report(started, tables, results, stopped=f"{type(e).__name__}: {e}")
+        _finish(args, started, tables, results, stopped=f"{type(e).__name__}: {e}")
         raise
-    emailed = _report(started, tables, results)
-    if any(r["error"] is not None for r in results):
-        return 1
-    return 0 if emailed else 2
+    return _finish(args, started, tables, results)
 
 
 if __name__ == "__main__":

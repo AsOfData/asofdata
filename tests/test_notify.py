@@ -27,6 +27,7 @@ def test_report_of_a_good_run():
         "Collected: 2026-12-23 20:00:05 to 20:01:09 IST\n"
         "Tables saved: 3 of 3\n"
         "Failures: none\n"
+        "Upload: not set up\n"
     )
 
 
@@ -40,6 +41,7 @@ def test_report_gives_the_reason_for_each_failure():
         "Failures:\n"
         "- fuel 2026: VahanError: page changed\n"
         "- norms 2026: Timeout: slow\n"
+        "Upload: not set up\n"
     )
 
 
@@ -52,13 +54,45 @@ def test_report_of_a_run_that_stopped_early():
         "Failures:\n"
         "- fuel 2026: the run stopped here: OSError: disk full\n"
         "- norms 2026: not tried\n"
+        "Upload: not set up\n"
     )
+
+
+def test_report_of_a_good_upload():
+    mail = build_report(STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES],
+                        upload="9 new files sent, all 90 checked")
+    assert mail["Subject"] == "Vahan collector OK: 3 of 3 tables saved, 2026-12-23"
+    assert mail.get_content().endswith("\nUpload: 9 new files sent, all 90 checked\n")
+
+
+def test_report_of_a_failed_upload():
+    mail = build_report(STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES], upload_error="offline")
+    assert mail["Subject"] == "Vahan collector UPLOAD FAILED: 3 of 3 tables saved, 2026-12-23"
+    assert mail.get_content().endswith("\nUpload: FAILED, the next run will try again: offline\n")
+
+
+def test_failed_table_comes_before_a_failed_upload_in_the_subject():
+    mail = build_report(STARTED, FINISHED, TABLES, [result("maker", "x")], upload_error="offline")
+    assert mail["Subject"].startswith("Vahan collector FAILED:")
 
 
 def test_report_shows_both_dates_when_a_run_passes_midnight():
     mail = build_report(datetime(2026, 12, 23, 23, 59, 30, tzinfo=IST),
                         datetime(2026, 12, 24, 0, 1, 0, tzinfo=IST), [], [])
     assert "Collected: 2026-12-23 23:59:30 to 2026-12-24 00:01:00 IST\n" in mail.get_content()
+
+
+def test_report_says_where_the_data_is_stored():
+    mail = build_report(STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES],
+                        stored=["This PC: D:\\archive", "Hugging Face: https://example.com/data"])
+    assert ("Failures: none\nStored in:\n- This PC: D:\\archive\n"
+            "- Hugging Face: https://example.com/data\nUpload: ") in mail.get_content()
+
+
+def test_report_does_not_claim_storage_when_nothing_was_saved():
+    mail = build_report(STARTED, FINISHED, TABLES, [result("maker", "x")], stored=["This PC: D:\\archive"])
+    assert "\nStored in: nothing was saved in this run\n" in mail.get_content()
+    assert "archive" not in mail.get_content()
 
 
 class FakeSMTP:

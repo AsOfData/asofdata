@@ -6,6 +6,7 @@ The password is a Gmail app password kept in this PC's own password store, never
 from __future__ import annotations
 
 import smtplib
+from collections.abc import Sequence
 from datetime import datetime
 from email.message import EmailMessage
 from typing import Any
@@ -22,10 +23,14 @@ class EmailNotSet(RuntimeError):
 
 
 def build_report(started: datetime, finished: datetime, tables: list[tuple[str, int]],
-                 results: list[dict[str, Any]], stopped: str | None = None) -> EmailMessage:
+                 results: list[dict[str, Any]], stopped: str | None = None,
+                 upload: str = "not set up", upload_error: str | None = None,
+                 stored: Sequence[str] = ()) -> EmailMessage:
     """Describe a run. `results` has one record per table tried, in the order of `tables`.
 
     stopped: why the run ended early, if it did. The next table in line is where it stopped.
+    upload, upload_error: how the copy to Hugging Face went, or why it failed.
+    stored: the places that hold the data, each confirmed by this run.
     """
     saved = sum(r["error"] is None for r in results)
     failures = [f"- {r['dimension']} {r['year']}: {r['error']}" for r in results if r["error"] is not None]
@@ -35,7 +40,14 @@ def build_report(started: datetime, finished: datetime, tables: list[tuple[str, 
         failures += [f"- {name} {year}: {why}" for (name, year), why in zip(left, reasons, strict=False)]
 
     end_format = "%H:%M:%S" if started.date() == finished.date() else "%Y-%m-%d %H:%M:%S"
-    status = "FAILED" if failures else "OK"
+    status = "FAILED" if failures else "UPLOAD FAILED" if upload_error is not None else "OK"
+    if upload_error is not None:
+        upload = f"FAILED, the next run will try again: {upload_error}"
+    places = []
+    if stored:
+        places = ["Stored in:", *(f"- {place}" for place in stored)]
+        if not saved:
+            places = ["Stored in: nothing was saved in this run"]
     message = EmailMessage()
     message["Subject"] = (
         f"Vahan collector {status}: {saved} of {len(tables)} tables saved, {started:%Y-%m-%d}"
@@ -45,6 +57,8 @@ def build_report(started: datetime, finished: datetime, tables: list[tuple[str, 
         f"Collected: {started:%Y-%m-%d %H:%M:%S} to {finished.strftime(end_format)} IST",
         f"Tables saved: {saved} of {len(tables)}",
         *(["Failures:", *failures] if failures else ["Failures: none"]),
+        *places,
+        f"Upload: {upload}",
     ]) + "\n")
     return message
 

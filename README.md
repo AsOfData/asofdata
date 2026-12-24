@@ -183,6 +183,12 @@ It shows the collector's archive by NSE sector. Run the collector at least once 
 .venv\Scripts\python.exe -m openbb_vahan.dashboard --data-dir D:\asofdata-archive
 ```
 
+To read the copy on Hugging Face instead, so the archive does not have to be on this PC, log in as described [above](#the-copy-on-hugging-face) and run:
+
+```powershell
+.venv\Scripts\python.exe -m openbb_vahan.dashboard --hf-dataset OWNER/NAME
+```
+
 Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added, repeat the `uv pip install` line above first.
 
 - **Feeds:** every feed we collect, with search by name, category, source or company. Vahan is the first.
@@ -193,7 +199,7 @@ Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added
 - **Proof:** each number shows when we knew it and the fingerprint of its original file, and can check that file again.
 - **Export CSV:** every row carries its time and fingerprint.
 
-It only reads the archive, only answers on this PC, and loads nothing from the internet. It has no login, so do not put it on a network.
+It only reads the archive and only answers on this PC. The page itself loads nothing from the internet, and the server contacts only Hugging Face, and only with `--hf-dataset`. It has no login, so do not put it on a network.
 
 **Adding a feed.** The page has nothing about Vahan in its code. To add another feed:
 

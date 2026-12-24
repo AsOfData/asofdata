@@ -12,6 +12,7 @@ import io
 import json
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import lru_cache
@@ -23,6 +24,7 @@ import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
+from openbb_vahan.cloud import CloudCopy
 from openbb_vahan.feeds import VAHAN, Feed
 
 RUN_GAP = timedelta(minutes=30)  # attempts closer together than this belong to one run
@@ -122,18 +124,26 @@ class _Known:
 
 
 class Archive:
-    """Reads one feed from an archive folder. New collections show up without a restart."""
+    """Reads one feed from an archive folder. New collections show up without a restart.
 
-    def __init__(self, root: Path, feed: Feed = VAHAN):
+    cloud: fills the folder from Hugging Face as files are needed. Without it, the folder is the archive.
+    """
+
+    def __init__(self, root: Path, feed: Feed = VAHAN, cloud: CloudCopy | None = None):
         self._root = root
         self._feed = feed
+        self._cloud = cloud
         self._record_cache: dict[Path, dict[str, Any]] = {}
         self._count_cache: dict[str, _Counts] = {}
+        if cloud:
+            cloud.refresh()
         if not (root / "captures").is_dir():
             raise ArchiveError(f"no archive in {root}; run the collector first")
 
     def _records(self) -> list[dict[str, Any]]:
         """Every attempt, oldest first. A record never changes, so each is read once."""
+        if self._cloud:
+            self._cloud.refresh()
         for path in self._root.glob(f"captures/*/{self._feed.id}-*.json"):
             if path not in self._record_cache:
                 try:
@@ -158,10 +168,17 @@ class Archive:
             raise LookupError(f"nothing had been collected for {dimension} by {as_of.astimezone(IST):%d %b %Y, %H:%M} IST")
         return found
 
+    def _table_name(self, snapshot: Snapshot) -> str:
+        return f"table/source={self._feed.id}/known_month={snapshot.known_at:%Y-%m}/{snapshot.id}.parquet"
+
+    def _fetch(self, snapshots: Iterable[Snapshot]) -> None:
+        """Bring the tables we have not read yet from the cloud, side by side."""
+        if self._cloud:
+            self._cloud.fetch([self._table_name(s) for s in snapshots if s.id not in self._count_cache])
+
     def _table_cells(self, snapshot: Snapshot) -> dict[str, list[Any]]:
         """The columns we need from one table, once we know it came from the file its record names."""
-        folder = f"known_month={snapshot.known_at:%Y-%m}"
-        path = self._root / "table" / f"source={self._feed.id}" / folder / f"{snapshot.id}.parquet"
+        path = self._root / self._table_name(snapshot)
         if not path.is_file():
             raise ArchiveError(f"{path.name} is missing from the archive")
         try:
@@ -192,6 +209,7 @@ class Archive:
 
     def _known(self, dimension: str, as_of: datetime) -> _Known:
         latest = {s.year: s for s in self._snapshots(dimension, as_of)}  # oldest first, so the last one wins
+        self._fetch(latest.values())
         return _Known({year: (s, self._counts(s)) for year, s in latest.items()}, self._feed.links())
 
     def overview(self, as_of: datetime) -> dict[str, Any]:
@@ -233,7 +251,9 @@ class Archive:
     def revisions(self, symbol: str, month: str, as_of: datetime) -> list[dict[str, Any]]:
         """Each value we have held for one month, by when we learned it."""
         points = []
-        for snapshot in self._snapshots(self._feed.main, as_of):
+        snapshots = [s for s in self._snapshots(self._feed.main, as_of) if s.year == int(month[:4])]
+        self._fetch(snapshots)
+        for snapshot in snapshots:
             counts = self._counts(snapshot)
             if parts := counts.parts.get(symbol, {}).get(month):
                 points.append({"value": sum(parts.values()), "complete": counts.complete[month],
@@ -318,10 +338,16 @@ class Archive:
         recorded = next((r["sha256"] for r in self._records() if r["snapshot_id"] == snapshot_id), None)
         if not recorded or not re.fullmatch(r"[0-9a-f]{64}", recorded):
             raise LookupError(f"no original file is recorded for {snapshot_id}")
-        path = self._root / "raw" / recorded[:2] / recorded
-        computed = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+        content = self._original(f"raw/{recorded[:2]}/{recorded}")
+        computed = None if content is None else hashlib.sha256(content).hexdigest()
         return {"snapshot_id": snapshot_id, "recorded": recorded, "computed": computed,
                 "matches": computed == recorded}
+
+    def _original(self, name: str) -> bytes | None:
+        if self._cloud:
+            return self._cloud.original(name)
+        path = self._root / name
+        return path.read_bytes() if path.is_file() else None
 
     def export(self, as_of: datetime) -> str:
         """Every company and month as CSV, each row with when we knew it and its source file."""

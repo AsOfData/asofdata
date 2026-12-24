@@ -60,9 +60,9 @@ def test_report_of_a_run_that_stopped_early():
 
 def test_report_of_a_good_upload():
     mail = build_report(STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES],
-                        upload="9 new files sent, all 90 checked")
+                        upload="9 new files sent and checked")
     assert mail["Subject"] == "Vahan collector OK: 3 of 3 tables saved, 2026-12-23"
-    assert mail.get_content().endswith("\nUpload: 9 new files sent, all 90 checked\n")
+    assert mail.get_content().endswith("\nUpload: 9 new files sent and checked\n")
 
 
 def test_report_of_a_failed_upload():

@@ -1,62 +1,129 @@
 """Copy the archive to a private Hugging Face dataset, and check that it arrived intact.
 
-Files are only added. Every run compares the whole archive, so it also sends anything an
-earlier run could not. Uses the login saved by "hf auth login"; no token is handled here.
+Files are only added. A run looks only at days that are not finished, so it stays as quick
+however much has been collected, and finished days are not needed on this PC. Every version of
+a dataset has its own id: if the id is still the one we last confirmed, nothing in it changed.
+Uses the login saved by "hf auth login"; no token is handled here.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
+import tempfile
 import time
 from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from huggingface_hub import CommitOperationAdd, HfApi
-from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError
+from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError, RevisionNotFoundError
 from huggingface_hub.hf_api import RepoFile
 
-FOLDERS = ("raw", "table", "captures")
+from openbb_vahan.archive import raw_name, table_name
+
+FOLDERS = ("raw/", "table/", "captures/")
+NOTE = ".uploaded.json"  # what is confirmed on Hugging Face; kept in the data folder, never uploaded
 TIMEOUT_SECONDS = 30
+BATCH = 100  # files to ask about at once
 
 
 class UploadError(RuntimeError):
     """The archive is not fully and provably on Hugging Face."""
 
 
-def _local_files(root: Path) -> dict[str, Path]:
-    """Finished archive files by their path in the archive. Leaves out half-written ones."""
-    files = {
-        path.relative_to(root).as_posix(): path
-        for folder in FOLDERS
-        for path in sorted((root / folder).rglob("*"))
-        if path.is_file() and not path.name.startswith(".tmp-")
-    }
-    if not files:
-        raise UploadError(f"no archive files in {root}")
-    for name, path in files.items():
-        if name.startswith("raw/") and hashlib.sha256(path.read_bytes()).hexdigest() != path.name:
-            raise UploadError(f"{name} on this PC does not match its name; the file is damaged")
-    return files
+@dataclass(frozen=True)
+class Confirmed:
+    """What earlier runs sent and checked."""
+
+    dataset: str
+    commit: str | None = None  # the version in which we last confirmed everything
+    days: dict[str, str] = field(default_factory=dict)  # each day, and a fingerprint of its list of records
 
 
-def _remote_files(api: HfApi, dataset: str, version: str) -> dict[str, RepoFile]:
-    tree = api.list_repo_tree(dataset, repo_type="dataset", revision=version, recursive=True)
-    return {item.path: item for item in tree if isinstance(item, RepoFile)}
+@dataclass(frozen=True)
+class Fingerprint:
+    """A file's content in short, in each form Hugging Face may give."""
+
+    sha256: str
+    git_ids: tuple[str, str]
 
 
-def _is_same(path: Path, remote: RepoFile) -> bool:
+def _load_note(root: Path, dataset: str) -> Confirmed:
+    try:
+        note = Confirmed(**json.loads((root / NOTE).read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return Confirmed(dataset)  # missing or damaged: every day on this PC is checked again
+    usable = note.dataset == dataset and isinstance(note.commit, str) and isinstance(note.days, dict)
+    return note if usable else Confirmed(dataset)
+
+
+def _save_note(root: Path, note: Confirmed) -> None:
+    """Replace the note in one step. Without it the next run is slower, not wrong."""
+    try:
+        handle, temp_name = tempfile.mkstemp(dir=root, prefix=".tmp-")
+    except OSError:
+        return
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as f:
+            json.dump(asdict(note), f)
+        os.replace(temp_name, root / NOTE)
+    except OSError:
+        os.unlink(temp_name)
+
+
+def _records_by_day(root: Path) -> dict[str, list[str]]:
+    """The names of the records on this PC, for each day."""
+    folders = [folder for folder in sorted(root.glob("captures/*")) if folder.is_dir()]
+    return {folder.name: sorted(path.name for path in folder.glob("*.json")) for folder in folders}
+
+
+def _files_of(root: Path, record_name: str) -> list[str]:
+    """A record, and the files it says were saved with it."""
+    try:
+        record = json.loads((root / record_name).read_bytes())
+        names = [record_name]
+        if record["sha256"] is not None:
+            names.append(raw_name(record["sha256"]))
+        if record["error"] is None:
+            names.append(table_name(record["source"], record["known_at"][:7], record["snapshot_id"]))
+    except (ValueError, KeyError, TypeError) as e:
+        raise UploadError(f"{record_name} on this PC is damaged") from e
+    return names
+
+
+def _read(root: Path, name: str) -> Fingerprint:
+    try:
+        content = (root / name).read_bytes()
+    except FileNotFoundError as e:
+        raise UploadError(f"{name} is missing on this PC") from e
+    sha256 = hashlib.sha256(content).hexdigest()
+    if name.startswith("raw/") and name != raw_name(sha256):
+        raise UploadError(f"{name} on this PC does not match its name; the file is damaged")
+    blob = b"blob %d\0" % len(content) + content
+    git_ids = (hashlib.sha1(blob, usedforsecurity=False).hexdigest(), hashlib.sha256(blob).hexdigest())
+    return Fingerprint(sha256, git_ids)
+
+
+def _look_up(api: HfApi, dataset: str, version: str, names: list[str]) -> dict[str, RepoFile]:
+    """Those of the named files that the dataset has."""
+    found = []
+    for start in range(0, len(names), BATCH):
+        found += api.get_paths_info(dataset, names[start:start + BATCH], repo_type="dataset", revision=version)
+    return {item.path: item for item in found if isinstance(item, RepoFile)}
+
+
+def _is_same(local: Fingerprint, remote: RepoFile) -> bool:
     """Compare fingerprints of the whole content.
 
     Hugging Face gives a SHA-256 for large files. For small ones it gives only the Git id,
     which is a hash of the size and the content.
     """
-    content = path.read_bytes()
     if remote.lfs is not None:
-        return hashlib.sha256(content).hexdigest() == remote.lfs.sha256
-    git_hash = "sha256" if len(remote.blob_id) == 64 else "sha1"
-    blob = b"blob %d\0" % len(content) + content
-    return hashlib.new(git_hash, blob, usedforsecurity=False).hexdigest() == remote.blob_id
+        return local.sha256 == remote.lfs.sha256
+    return remote.blob_id in local.git_ids
 
 
 def _listed(names: list[str]) -> str:
@@ -64,32 +131,66 @@ def _listed(names: list[str]) -> str:
     return ", ".join(names[:3]) + more
 
 
+def _check_earlier_files(api: HfApi, dataset: str, confirmed: str, now: str) -> None:
+    """Someone else changed the dataset: make sure every file we had confirmed is still the same."""
+    def ids(version: str) -> dict[str, str]:
+        tree = api.list_repo_tree(dataset, repo_type="dataset", revision=version, recursive=True)
+        return {item.path: item.blob_id for item in tree if isinstance(item, RepoFile)}
+
+    try:
+        before = ids(confirmed)
+    except RevisionNotFoundError as e:
+        raise UploadError(
+            f"the history of {dataset} was rewritten, so earlier files cannot be confirmed. "
+            f"Check it, then delete {NOTE} in the data folder to start again"
+        ) from e
+    after = ids(now)
+    lost = [name for name, blob_id in before.items()
+            if name.startswith(FOLDERS) and after.get(name) != blob_id]
+    if lost:
+        raise UploadError(f"changed or deleted on Hugging Face by someone else: {_listed(lost)}")
+
+
 def _upload_once(api: HfApi, root: Path, dataset: str) -> str:
     info = api.dataset_info(dataset, timeout=TIMEOUT_SECONDS)
     if info.private is not True or info.sha is None:
         raise UploadError(f"{dataset} is not private, so nothing was sent")
 
-    files = _local_files(root)
-    remote = _remote_files(api, dataset, info.sha)
-    different = [name for name, path in files.items() if name in remote and not _is_same(path, remote[name])]
+    done = _load_note(root, dataset)
+    if done.commit is not None and done.commit != info.sha:
+        _check_earlier_files(api, dataset, done.commit, info.sha)
+
+    records = _records_by_day(root)
+    days = {day: hashlib.sha256("\n".join(names).encode()).hexdigest()[:16] for day, names in records.items()}
+    unfinished = [f"captures/{day}/{name}" for day, names in records.items()
+                  if done.days.get(day) != days[day] for name in names]
+    if not unfinished and done.commit is None:
+        raise UploadError(f"no archive files in {root}")
+    files = {name: _read(root, name) for record in unfinished for name in _files_of(root, record)}
+
+    remote = _look_up(api, dataset, info.sha, list(files))
+    different = [name for name, file in files.items() if name in remote and not _is_same(file, remote[name])]
     if different:
         raise UploadError(f"Hugging Face has different content, so nothing was sent: {_listed(different)}")
 
+    version = info.sha
     new = [name for name in files if name not in remote]
     if new:
-        commit = api.create_commit(
+        version = api.create_commit(
             repo_id=dataset,
             repo_type="dataset",
-            operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=files[name]) for name in new],
+            operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=root / name) for name in new],
             commit_message=f"Add {len(new)} archive files",
             # Refused if anything changed since we compared, so nothing can be overwritten.
             parent_commit=info.sha,
-        )
-        remote = _remote_files(api, dataset, commit.oid)
-        bad = [name for name, path in files.items() if name not in remote or not _is_same(path, remote[name])]
+        ).oid
+        remote = _look_up(api, dataset, version, new)
+        bad = [name for name in new if name not in remote or not _is_same(files[name], remote[name])]
         if bad:
             raise UploadError(f"missing or different on Hugging Face after the upload: {_listed(bad)}")
-    return f"{len(new)} new files sent, all {len(files)} checked"
+    _save_note(root, Confirmed(dataset, version, done.days | days))
+    earlier = ", earlier files unchanged" if done.commit is not None else ""
+    return f"{len(new)} new files sent and checked{earlier}"
 
 
 def _describe(error: Exception) -> str:
@@ -105,9 +206,10 @@ def _is_refused(error: Exception) -> bool:
 
 def upload(root: Path, dataset: str, attempts: int = 3, wait: float = 30,
            sleep: Callable[[float], None] = time.sleep) -> str:
-    """Send every archive file the dataset does not have, then check them all. Returns a summary.
+    """Send what the dataset does not have yet, and check it. Returns a summary.
 
-    Raises UploadError if anything is missing, different or unchecked. Only reads local files.
+    Raises UploadError if anything is missing, different or unchecked. Never changes the archive,
+    only its own note in the data folder.
     """
     for attempt in range(1, attempts + 1):
         try:

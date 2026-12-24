@@ -27,7 +27,7 @@ import requests
 from keyring.errors import KeyringError
 
 from openbb_vahan import notify
-from openbb_vahan.archive import ArchiveError, save_raw, write_once
+from openbb_vahan.archive import ArchiveError, save_raw, table_name, write_once
 from openbb_vahan.client import (
     DIMENSIONS,
     IST,
@@ -143,8 +143,7 @@ def _capture(root: Path, dimension: str, year: int, attempt: int) -> dict[str, A
     known_at = arrived.get("known_at") or datetime.now(IST)
     snapshot_id = _snapshot_id(known_at, dimension, year, attempt)
     if error is None:
-        folder = root / "table" / f"source={SOURCE}" / f"known_month={known_at:%Y-%m}"
-        write_once(folder / f"{snapshot_id}.parquet", _to_parquet(rows))
+        write_once(root / table_name(SOURCE, f"{known_at:%Y-%m}", snapshot_id), _to_parquet(rows))
     record = {
         "snapshot_id": snapshot_id,
         "schema_version": SCHEMA_VERSION,

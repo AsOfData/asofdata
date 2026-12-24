@@ -57,7 +57,7 @@ def uploads(monkeypatch):
 
     def upload(root, dataset):
         calls.append((dataset, len(records(root))))
-        return "30 new files sent, all 30 checked"
+        return "30 new files sent and checked"
 
     monkeypatch.setattr(collector, "upload", upload)
     return calls
@@ -465,8 +465,8 @@ def test_nothing_is_uploaded_unless_asked(any_table, tmp_path, uploads, outbox):
 def test_upload_starts_after_every_table_is_saved(any_table, tmp_path, uploads, outbox, capsys):
     assert main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"]) == 0
     assert uploads == [("someone/archive", 10)]
-    assert "Upload: 30 new files sent, all 30 checked" in outbox[0].get_content()
-    assert "Upload: 30 new files sent, all 30 checked" in capsys.readouterr().out
+    assert "Upload: 30 new files sent and checked" in outbox[0].get_content()
+    assert "Upload: 30 new files sent and checked" in capsys.readouterr().out
 
 
 def test_failed_upload_keeps_the_data_and_is_reported(any_table, tmp_path, monkeypatch, outbox, capsys):

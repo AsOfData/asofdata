@@ -12,6 +12,16 @@ class ArchiveError(RuntimeError):
     """The archive would have been changed, or no longer holds what it should."""
 
 
+def raw_name(digest: str) -> str:
+    """Where a raw file belongs, as a path inside the archive."""
+    return f"raw/{digest[:2]}/{digest}"
+
+
+def table_name(source: str, known_month: str, snapshot_id: str) -> str:
+    """Where a table belongs, as a path inside the archive. known_month looks like 2026-12."""
+    return f"table/source={source}/known_month={known_month}/{snapshot_id}.parquet"
+
+
 def write_once(path: Path, content: bytes) -> None:
     """Write a new file, complete or not at all. An existing file is never replaced."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -32,7 +42,7 @@ def write_once(path: Path, content: bytes) -> None:
 def save_raw(root: Path, content: bytes) -> str:
     """Keep the exact bytes in a file named by their SHA-256, and return that name."""
     digest = hashlib.sha256(content).hexdigest()
-    path = root / "raw" / digest[:2] / digest
+    path = root / raw_name(digest)
     if not path.exists():
         write_once(path, content)
     elif path.read_bytes() != content:

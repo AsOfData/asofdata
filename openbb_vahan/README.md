@@ -66,9 +66,11 @@ With `--hf-dataset OWNER/NAME`, each run then copies `raw/`, `table/` and `captu
 - It stops unless Hugging Face says the dataset is private.
 - It only adds files. If a path there has different content, it stops and sends nothing.
 - All new files go in one commit. The commit is refused if the dataset changed after we compared, so nothing can be overwritten.
-- After an upload it compares every local file, not only the new ones, and reports success only if all match. Hugging Face gives a SHA-256 for large files. For small ones it gives only a Git id, usually SHA-1, which is reliable for spotting damage but weaker against deliberate forgery.
-- It remembers each file's fingerprint in `.fingerprints.json` in the data folder, so it does not read the whole archive every time. It reads a file again if its size or date changed, or after 30 days, to find silent disk damage. Every file is still compared with Hugging Face on every run. The notes are never uploaded, and are made again if deleted.
-- A passing problem is tried three times, 30 seconds apart. Each run compares the whole archive, so the next one sends anything still missing.
+- It looks only at days that are not finished: new ones, and any an earlier run could not send. So a run stays quick however much has been collected, and uploading does not need finished days to stay on the PC. The dashboard still does.
+- It checks every file it sends, and reports success only if all match. Hugging Face gives a SHA-256 for large files. For small ones it gives only a Git id, usually SHA-1, which is reliable for spotting damage but weaker against deliberate forgery.
+- `.uploaded.json` in the data folder notes the finished days and the dataset version in which they were confirmed. If the dataset is still at that version, nothing in it has changed. If someone else changed it, every earlier file is compared between the two versions, and the run stops if one was changed or deleted. If the note is lost, every day on the PC is checked again.
+- It finds files through the records in `captures/`. A file with no record, which only a crash in the middle of saving can leave, stays on the PC.
+- A passing problem is tried three times, 30 seconds apart. The next run sends anything still missing.
 
 ### Columns
 

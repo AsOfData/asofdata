@@ -161,7 +161,7 @@ The token is then kept in a plain file in your user folder, so keep it limited t
 
 ### The email after each run
 
-Every run ends by emailing `asofdata@gmail.com` the collection time, the number of tables saved, the reason for any failure, where the data is stored, and how the upload went. Hugging Face is listed as a place only if every file there was checked. The email goes out after the data is saved and the upload has been tried, so an email problem never loses a day. If the PC is off or the run is killed, no email comes, so a missing email also means something is wrong.
+Every run ends by emailing `asofdata@gmail.com` the collection time, the number of tables saved, the reason for any failure, where the data is stored, and how the upload went. Hugging Face is listed as a place only if every file sent was checked and no earlier one has changed. The email goes out after the data is saved and the upload has been tried, so an email problem never loses a day. If the PC is off or the run is killed, no email comes, so a missing email also means something is wrong.
 
 Set it up once on each PC that runs the collector:
 

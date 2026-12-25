@@ -28,12 +28,14 @@ from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import CloudCopy
 from openbb_vahan.feed import FREQUENCIES, Feed
+from openbb_vahan.joined import JoinedFile, joined_name, open_joined
 from openbb_vahan.record_index import INDEX, load, record_names
 from openbb_vahan.vahan_feed import VAHAN
 
 Number = int | float
 
 RUN_GAP = timedelta(minutes=30)  # attempts closer together than this belong to one run
+MANY = 3  # from this many tables of one month, a joined file is less to download
 TABLE_COLUMNS = ["entity", "period_start", "is_period_complete", "value"]
 
 
@@ -152,6 +154,7 @@ class Archive:
         self._cloud = cloud
         self._record_cache: dict[str, dict[str, Any]] = {}
         self._count_cache: dict[str, _Counts] = {}
+        self._joined_cache: dict[str, JoinedFile] = {}
         if cloud:
             cloud.refresh()
         elif not (root / "captures").is_dir():
@@ -207,18 +210,35 @@ class Archive:
 
     def _fetch(self, snapshots: Iterable[Snapshot]) -> None:
         """Bring the tables we have not read yet from the cloud, side by side."""
-        if self._cloud:
-            self._cloud.fetch([self._table_name(s) for s in snapshots if s.id not in self._count_cache])
+        if not self._cloud:
+            return
+        months: dict[str, list[Snapshot]] = defaultdict(list)
+        for snapshot in snapshots:
+            if snapshot.id not in self._count_cache:
+                months[f"{snapshot.known_at:%Y-%m}"].append(snapshot)
+        self._cloud.fetch([joined_name(self._feed.id, month) for month, wanted in months.items() if len(wanted) >= MANY])
+        self._cloud.fetch([self._table_name(s) for wanted in months.values() for s in wanted if not self._joined(s)])
+
+    def _joined(self, snapshot: Snapshot) -> JoinedFile | None:
+        """The joined file that holds this table, if there is one."""
+        name = joined_name(self._feed.id, f"{snapshot.known_at:%Y-%m}")
+        if name not in self._joined_cache and (file := open_joined(self._root / name)):
+            self._joined_cache[name] = file
+        joined = self._joined_cache.get(name)
+        return joined if joined and snapshot.id in joined else None
 
     def _table_cells(self, snapshot: Snapshot) -> pa.Table:
         """The columns we need from one table, once we know it came from the file its record names."""
         path = self._root / self._table_name(snapshot)
-        if not path.is_file():
+        columns = [*TABLE_COLUMNS, "source_hash"]
+        joined = self._joined(snapshot)
+        if not joined and not path.is_file():
             raise ArchiveError(f"{path.name} is missing from the archive")
         try:
-            cells = pq.ParquetFile(path).read(columns=[*TABLE_COLUMNS, "source_hash"])
+            cells = joined.read(snapshot.id, columns) if joined else pq.ParquetFile(path).read(columns=columns)
         except (pa.ArrowException, OSError) as e:
-            raise ArchiveError(f"{path.name} is damaged: {type(e).__name__}") from e
+            where = f" in {joined_name(self._feed.id, f'{snapshot.known_at:%Y-%m}')}" if joined else ""
+            raise ArchiveError(f"{path.name}{where} is damaged: {type(e).__name__}") from e
         if set(pc.unique(cells["source_hash"]).to_pylist()) - {snapshot.sha256}:
             raise ArchiveError(f"{path.name} came from a different original file than its record says")
         return cells

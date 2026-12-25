@@ -26,7 +26,7 @@ from huggingface_hub.hf_api import RepoFile
 from openbb_vahan.archive import raw_name, table_name
 from openbb_vahan.record_index import INDEX, load, store
 
-FOLDERS = ("raw/", "table/", "captures/")
+FOLDERS = ("raw/", "table/", "captures/", "joined/")
 NOTE = ".uploaded.json"  # what is confirmed on Hugging Face; kept in the data folder, never uploaded
 TIMEOUT_SECONDS = 30
 BATCH = 100  # files to ask about at once
@@ -172,6 +172,13 @@ def _index_to_send(api: HfApi, root: Path, dataset: str, version: str) -> Finger
     return None if ours == theirs else _read(root, INDEX)
 
 
+def _joined_to_send(api: HfApi, root: Path, dataset: str, version: str, source: str) -> dict[str, Fingerprint]:
+    """The joined months the dataset does not have. One it has is left as it is, even if made again here."""
+    names = [path.relative_to(root).as_posix() for path in sorted(root.glob(f"joined/source={source}/*.parquet"))]
+    there = _look_up(api, dataset, version, names)
+    return {name: _read(root, name) for name in names if name not in there}
+
+
 def _upload_once(api: HfApi, root: Path, dataset: str, source: str) -> str:
     info = api.dataset_info(dataset, timeout=TIMEOUT_SECONDS)
     if info.private is not True or info.sha is None:
@@ -196,6 +203,9 @@ def _upload_once(api: HfApi, root: Path, dataset: str, source: str) -> str:
 
     version = info.sha
     new = [name for name in files if name not in remote]
+    joined = _joined_to_send(api, root, dataset, info.sha, source)
+    files |= joined
+    new += joined
     index = _index_to_send(api, root, dataset, info.sha)
     sending = new if index is None else [*new, INDEX]
     if index is not None:

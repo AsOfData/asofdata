@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 
+import pyarrow.parquet as pq
 import pytest
 
 from archive_maker import FLIGHTS, at, save, save_flights
@@ -366,6 +367,25 @@ def test_days_and_quarters_are_never_shown_as_months(root, monkeypatch, frequenc
         with pytest.raises(ArchiveError, match=f"holds {word} numbers, which the dashboard cannot show yet"):
             question(at(23))
     assert archive.runs()[0]["saved"] == 1
+
+
+def test_numbers_that_do_not_add_up_are_never_added_up(root, monkeypatch):
+    """Every view adds names together, which would turn two prices into a wrong one."""
+    prices = replace(FLIGHTS, additive=False)
+    save_flights(monkeypatch, root, at(15), {"BIG AIR": [5]}, prices)
+    archive = Archive(root, prices)
+    for question in (archive.overview, archive.export, lambda when: archive.revisions("MARUTI", "2026-01", when)):
+        with pytest.raises(ArchiveError, match="holds numbers that cannot be added up"):
+            question(at(23))
+    assert archive.runs()[0]["saved"] == 1
+
+
+def test_tables_saved_before_the_additive_mark_still_read_the_same(root):
+    before = Archive(root).overview(at(23))
+    for path in root.glob("table/**/*.parquet"):
+        old = pq.ParquetFile(path).read()
+        pq.write_table(old.drop_columns(["is_additive"]), path)
+    assert Archive(root).overview(at(23)) == before
 
 
 def test_a_feed_only_has_its_own_breakdowns(root, monkeypatch):

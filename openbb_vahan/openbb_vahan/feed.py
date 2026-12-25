@@ -48,6 +48,9 @@ class Feed:
     fetch: Callable[[str, int, Keep], list[Count]]
     links: Callable[[], dict[str, dict[str, str]]]  # name at the source -> the listed company behind it
     page: dict[str, Any]  # its wording and breakdowns, for the dashboard
+    # Whether its numbers may be added, across names and periods. Counts and sales may. Prices, rates and
+    # levels, such as stock at the end of a month, may not.
+    additive: bool = True
     frequency: str = "M"  # a key of FREQUENCIES
     decimals: bool = False  # whether its numbers can have decimals; do not change it once a feed has data
     time_limit: float = 30 * 60  # seconds for all its tables together, so a stuck source cannot hold up the next feed

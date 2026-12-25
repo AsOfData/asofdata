@@ -62,7 +62,7 @@ def test_a_feed_only_has_to_give_names_periods_and_counts(tmp_path):
         "source": "flights", "metric": "passengers", "dimension": "airline", "state": "ALL", "entity": "BIG AIR",
         "period_start": date(2026, 11, 1), "period_end": date(2026, 11, 30), "frequency": "M",
         "is_period_complete": True, "value": 9000, "unit": "passengers", "known_at": NOW,
-        "source_hash": sha256, "snapshot_id": snapshot, "schema_version": 1,
+        "source_hash": sha256, "snapshot_id": snapshot, "schema_version": 2, "is_additive": True,
     }]
     assert [p.parent.parent.name for p in tmp_path.glob("table/**/*.parquet")] == ["source=flights"]
     [record] = records(tmp_path)
@@ -172,6 +172,16 @@ def test_a_feed_of_whole_numbers_keeps_the_column_type_it_always_had(tmp_path):
     save_one(tmp_path, 7)
     [path] = tmp_path.glob("table/**/*.parquet")
     assert str(pq.read_schema(path).field("value").type) == "int64"
+
+
+# ---- Whether numbers may be added ----
+
+
+@pytest.mark.parametrize("additive", [True, False])
+def test_each_row_says_whether_its_number_may_be_added_to_others(tmp_path, additive):
+    """Registrations add up. A price, a rate or a stock level at the end of a month does not."""
+    collect(tmp_path, feed(Count("BIG AIR", date(2026, 11, 1), 5), additive=additive), TABLES)
+    assert [(r["is_additive"], r["schema_version"]) for r in table_rows(tmp_path)] == [(additive, 2)]
 
 
 # ---- Days and quarters ----

@@ -5,7 +5,10 @@ It works for any feed in feeds.py. For every table it saves, under the data fold
   table/     the counts as Parquet rows, each with the time we knew it
   captures/  one JSON record per attempt, failures included
 
-Files are only added, never changed. Run it with: python -m openbb_vahan.collector --data-dir PATH
+Those files are only added, never changed. index.parquet is a copy of every record in one file,
+for speed.
+
+Run it with: python -m openbb_vahan.collector --data-dir PATH
 """
 
 from __future__ import annotations
@@ -33,6 +36,7 @@ from openbb_vahan.client import IST
 from openbb_vahan.feed import Count, Feed, Table
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError, upload
+from openbb_vahan.record_index import update
 
 log = logging.getLogger(__name__)
 
@@ -194,6 +198,11 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
     for r in failed:
         print(f"FAILED {feed.name} {r['dimension']} {r['year']}: {r['error']}", file=sys.stderr)
     print(f"{feed.name}: {len(results) - len(failed)} of {len(tables)} tables saved")
+
+    try:
+        update(args.data_dir)
+    except OSError as e:  # the records are safe, and the next run tries again
+        print(f"INDEX NOT UPDATED: {type(e).__name__}: {e}", file=sys.stderr)
 
     outcome: dict[str, str] = {}
     stored = [f"This PC: {args.data_dir.resolve()}"]

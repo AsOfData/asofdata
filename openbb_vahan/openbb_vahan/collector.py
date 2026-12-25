@@ -5,7 +5,8 @@ It works for any feed in feeds.py. For every table it saves, under the data fold
   table/     the counts as Parquet rows, each with the time we knew it
   captures/  one JSON record per attempt, failures included
 
-Those files are only added, never changed. index.parquet is a copy of every record in one file,
+Those files are only added, never changed. joined/ holds each finished month's tables in one file,
+made from them. index.parquet is a copy of every record in one file,
 for speed.
 
 Run it with: python -m openbb_vahan.collector --data-dir PATH
@@ -31,11 +32,12 @@ import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from keyring.errors import KeyringError
 
 from openbb_vahan import notify
-from openbb_vahan.archive import save_raw, table_name, write_once
+from openbb_vahan.archive import ArchiveError, save_raw, table_name, write_once
 from openbb_vahan.client import IST
 from openbb_vahan.feed import Count, Feed, Table
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError, upload
+from openbb_vahan.joined import join_months
 from openbb_vahan.record_index import update
 
 log = logging.getLogger(__name__)
@@ -203,6 +205,11 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
         update(args.data_dir)
     except OSError as e:  # the records are safe, and the next run tries again
         print(f"INDEX NOT UPDATED: {type(e).__name__}: {e}", file=sys.stderr)
+    try:
+        for name in join_months(args.data_dir, feed.id, started):
+            print(f"Joined a finished month: {name}")
+    except (OSError, ArchiveError) as e:  # it only saves time later, and the next run tries again
+        print(f"MONTH NOT JOINED: {type(e).__name__}: {e}", file=sys.stderr)
 
     outcome: dict[str, str] = {}
     stored = [f"This PC: {args.data_dir.resolve()}"]

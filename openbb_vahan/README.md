@@ -60,9 +60,18 @@ A read stops with a clear error, instead of returning partial data, if the page 
 - Every run ends with an email report. The [main README](../README.md#the-email-after-each-run) has the set-up.
 - Each Parquet file is a full copy of its table. To see the data as of a time, take the latest `snapshot_id` with `known_at` at or before that time, for each `dimension` and year. Do not pick the latest row per `entity`: that would bring back names Vahan has since removed.
 
+### Joined months
+
+Once a month is over, the next run puts all of a feed's tables from that month in one file, `joined/source=<id>/known_month=<month>.parquet`, with each table in a row group of its own.
+
+- **The exact files stay.** `raw/`, `table/` and `captures/` are not touched, so this alone does not lower the number of files. It means a dashboard needs about 12 table files for a year of a feed, not about 3,650.
+- It is made only if every table of the month is on this PC and matches its record.
+- It can be deleted: the next run makes it again. Without it, or if it cannot be opened, the dashboard reads the small tables.
+- On Hugging Face it is added once and never replaced.
+
 ### Copy on Hugging Face
 
-With `--hf-dataset OWNER/NAME`, each run then copies `raw/`, `table/` and `captures/` to that dataset, with the same paths:
+With `--hf-dataset OWNER/NAME`, each run then copies `raw/`, `table/`, `captures/` and `joined/` to that dataset, with the same paths:
 
 - It stops unless Hugging Face says the dataset is private.
 - It only adds files, apart from replacing `index.parquet`. If a path there has different content, it stops and sends nothing.

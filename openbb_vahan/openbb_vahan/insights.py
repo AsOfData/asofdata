@@ -14,7 +14,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -27,7 +27,7 @@ import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import CloudCopy
-from openbb_vahan.feed import FREQUENCIES, Feed
+from openbb_vahan.feed import FREQUENCIES, Feed, Link, Links, link_on
 from openbb_vahan.joined import JoinedFile, joined_name, open_joined
 from openbb_vahan.record_index import INDEX, load, record_names
 from openbb_vahan.vahan_feed import VAHAN
@@ -87,6 +87,10 @@ def _growth(now: Number | None, before: Number | None) -> float | None:
     return None if now is None or not before else now / before - 1
 
 
+def _first_day(month: str) -> date:
+    return date.fromisoformat(f"{month}-01")
+
+
 def _months_back(month: str, count: int) -> str:
     year, number = map(int, month.split("-"))
     year, number = divmod(year * 12 + number - 1 - count, 12)
@@ -102,10 +106,10 @@ def _sum_or_none(values: list[Number | None]) -> Number | None:
 class _Known:
     """One breakdown as it was known at one time, with its years joined together."""
 
-    def __init__(self, tables: dict[int, tuple[Snapshot, _Counts]], links: dict[str, dict[str, str]]):
+    def __init__(self, tables: dict[int, tuple[Snapshot, _Counts]], links: Links):
         self._tables = tables
         self.links = links
-        self.company_names = {row["nse_symbol"]: row["listed_parent"] for row in links.values()}
+        self.company_names = {row["nse_symbol"]: row["listed_parent"] for rows in links.values() for row in rows}
         self.complete = {m: done for _, counts in tables.values() for m, done in counts.complete.items()}
         self.months = sorted(self.complete)
         self.names = sorted({name for _, counts in tables.values() for name in counts.parts})
@@ -114,6 +118,18 @@ class _Known:
             raise LookupError("no finished month had been collected by then")
         self.month = finished[-1]
         self.open_month = self.months[-1] if self.months[-1] > self.month else None
+
+    def link(self, name: str, month: str) -> Link:
+        """The link behind a number we show, so there is one."""
+        link = link_on(self.links, name, _first_day(month))
+        if link is None:
+            raise LookupError(f"{name} belonged to no listed company in {month}")
+        return link
+
+    def was_listed(self, symbol: str, month: str) -> bool:
+        """Whether any name belonged to this company then. If not, it has no number, rather than a missing one."""
+        links = (link_on(self.links, name, _first_day(month)) for name in self.links)
+        return any(link is not None and link["nse_symbol"] == symbol for link in links)
 
     def _table(self, month: str) -> tuple[Snapshot, _Counts] | None:
         return self._tables.get(int(month[:4]))
@@ -259,7 +275,12 @@ class Archive:
             cells = cells.filter(pc.is_in(cells["entity"], value_set=pa.array(list(companies), pa.string())))
         for row in cells.select(["entity", "period_start", "value"]).to_pylist():
             name, month = row["entity"], f"{row['period_start']:%Y-%m}"
-            key = companies[name]["nse_symbol"] if companies is not None else name
+            key = name
+            if companies is not None:
+                link = link_on(companies, name, row["period_start"])
+                if link is None:
+                    continue  # it belonged to no listed company then
+                key = link["nse_symbol"]
             counts.parts.setdefault(key, {}).setdefault(month, {})[name] = _plain(row["value"])
         self._count_cache[snapshot.id] = counts
         return counts
@@ -300,7 +321,7 @@ class Archive:
                 "value": value,
                 "share": known.share(symbol, month),
                 "complete": known.complete[month],
-                "makers": [_maker(known.links[name], name, count) for name, count in known.parts(symbol, month).items()],
+                "makers": [_maker(known.link(name, month), name, count) for name, count in known.parts(symbol, month).items()],
                 "snapshot": known.snapshot(month).proof(),
             })
         return {**_summary(known, symbol), "month": known.month, "open_month": known.open_month, "months": months}
@@ -431,7 +452,7 @@ def _maker(row: dict[str, str], name: str, value: Number) -> dict[str, Any]:
 def _summary(known: _Known, symbol: str) -> dict[str, Any]:
     month = known.month
     value = known.value(symbol, month)
-    makers = {name for m in known.months for name, count in known.parts(symbol, m).items() if count}
+    links = [known.link(name, m) for m in known.months for name, count in known.parts(symbol, m).items() if count]
     return {
         "symbol": symbol,
         "name": known.company_names[symbol],
@@ -442,14 +463,15 @@ def _summary(known: _Known, symbol: str) -> dict[str, Any]:
         "year_on_year": _growth(value, known.value(symbol, _months_back(month, 12))),
         "share": known.share(symbol, month),
         "month_to_date": known.value(symbol, known.open_month),
-        "needs_check": any(known.links[name]["verified"] != "yes" for name in makers),
+        "needs_check": any(link["verified"] != "yes" for link in links),
         "trend": [known.value(symbol, m) for m in known.months if known.complete[m]],
     }
 
 
 def _sector(known: _Known, name: str, companies: list[dict[str, Any]]) -> dict[str, Any]:
     def total(month: str | None) -> Number | None:
-        return _sum_or_none([known.value(c["symbol"], month) for c in companies])
+        there = [c["symbol"] for c in companies if month and known.was_listed(c["symbol"], month)]
+        return _sum_or_none([known.value(symbol, month) for symbol in there]) if there else None
 
     value = total(known.month)
     return {

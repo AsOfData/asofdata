@@ -1,30 +1,31 @@
-vahan_maker,nse_symbol,listed_parent,relation,verified,note
-MARUTI SUZUKI INDIA LTD,MARUTI,Maruti Suzuki India Limited,self,yes,
-MARUTI UDYOG LTD,MARUTI,Maruti Suzuki India Limited,former_name,yes,old company name; historical registrations
-MAHINDRA & MAHINDRA LIMITED,M&M,Mahindra & Mahindra Limited,self,yes,
-MAHINDRA & MAHINDRA LIMITED (SWARAJ DIVISION),M&M,Mahindra & Mahindra Limited,division,yes,Swaraj tractors
-MAHINDRA ELECTRIC AUTOMOBILE LTD,M&M,Mahindra & Mahindra Limited,subsidiary,yes,electric SUVs
-MAHINDRA LAST MILE MOBILITY LTD,M&M,Mahindra & Mahindra Limited,subsidiary,yes,electric 3-wheelers
-MAHINDRA ELECTRIC MOBILITY LIMITED,M&M,Mahindra & Mahindra Limited,subsidiary,no,older electric entity; check merger dates
-MAHINDRA GUJARAT TRACTOR LIMITED,M&M,Mahindra & Mahindra Limited,subsidiary,no,check if still a separate entity
-SML MAHINDRA LTD,SMLMAH,SML Mahindra Limited,self,yes,listed on its own; M&M is the majority owner
-TATA MOTORS PASSENGER VEHICLES LTD,TMPV,Tata Motors Passenger Vehicles Limited,self,yes,passenger business after the Oct 2025 demerger
-TATA PASSENGER ELECTRIC MOBILITY LTD,TMPV,Tata Motors Passenger Vehicles Limited,subsidiary,yes,Tata EVs
-TATA MOTORS LTD,TMCV,Tata Motors Limited,self,partial,after the demerger this is the commercial vehicle company; older rows also hold passenger vehicles
-HERO MOTOCORP LTD,HEROMOTOCO,Hero MotoCorp Limited,self,yes,
-HARLEY DAVIDSON (IMPORTER: HERO MOTOCORP),HEROMOTOCO,Hero MotoCorp Limited,division,no,Hero sells Harley-Davidson in India
-BAJAJ AUTO LTD,BAJAJ-AUTO,Bajaj Auto Limited,self,yes,
-TVS MOTOR COMPANY LTD,TVSMOTOR,TVS Motor Company Limited,self,yes,
-EICHER MOTORS LTD,EICHERMOT,Eicher Motors Limited,self,yes,
-ROYAL-ENFIELD (UNIT OF EICHER LTD),EICHERMOT,Eicher Motors Limited,division,yes,Royal Enfield motorcycles
-VE COMMERCIAL VEHICLES LTD,EICHERMOT,Eicher Motors Limited,subsidiary,yes,joint venture with Volvo; Eicher is the majority owner
-VE COMMERCIAL VEHICLES LTD (VOLVO BUSES DIVISION),EICHERMOT,Eicher Motors Limited,subsidiary,yes,joint venture with Volvo; Eicher is the majority owner
-ASHOK LEYLAND LTD,ASHOKLEY,Ashok Leyland Limited,self,yes,
-ASHOK LEYLAND LTD.,ASHOKLEY,Ashok Leyland Limited,self,yes,same company spelled with a full stop
-ESCORTS KUBOTA LIMITED (AGRI MACHINERY GROUP),ESCORTS,Escorts Kubota Limited,division,yes,tractors
-ESCORTS KUBOTA LIMITED (CONSTRUCTION EQUIPMENT),ESCORTS,Escorts Kubota Limited,division,yes,
-ESCORTS LTD,ESCORTS,Escorts Kubota Limited,former_name,yes,old company name
-OLA ELECTRIC TECHNOLOGIES PVT LTD,OLAELEC,Ola Electric Mobility Limited,subsidiary,yes,
-ATHER ENERGY LTD,ATHERENERG,Ather Energy Limited,self,yes,
-HYUNDAI MOTOR INDIA LTD,HYUNDAI,Hyundai Motor India Limited,self,yes,
-FORCE MOTORS LIMITED,FORCEMOT,Force Motors Limited,self,yes,
+vahan_maker,nse_symbol,isin,listed_parent,relation,valid_from,valid_to,verified,note
+MARUTI SUZUKI INDIA LTD,MARUTI,INE585B01010,Maruti Suzuki India Limited,self,,,yes,
+MARUTI UDYOG LTD,MARUTI,INE585B01010,Maruti Suzuki India Limited,former_name,,,yes,old company name; historical registrations
+MAHINDRA & MAHINDRA LIMITED,M&M,INE101A01026,Mahindra & Mahindra Limited,self,,,yes,
+MAHINDRA & MAHINDRA LIMITED (SWARAJ DIVISION),M&M,INE101A01026,Mahindra & Mahindra Limited,division,,,yes,Swaraj tractors
+MAHINDRA ELECTRIC AUTOMOBILE LTD,M&M,INE101A01026,Mahindra & Mahindra Limited,subsidiary,,,yes,electric SUVs
+MAHINDRA LAST MILE MOBILITY LTD,M&M,INE101A01026,Mahindra & Mahindra Limited,subsidiary,,,yes,electric 3-wheelers
+MAHINDRA ELECTRIC MOBILITY LIMITED,M&M,INE101A01026,Mahindra & Mahindra Limited,subsidiary,,,no,older electric entity; check merger dates
+MAHINDRA GUJARAT TRACTOR LIMITED,M&M,INE101A01026,Mahindra & Mahindra Limited,subsidiary,,,no,check if still a separate entity
+SML MAHINDRA LTD,SMLMAH,INE294B01019,SML Mahindra Limited,self,,,yes,listed on its own; M&M is the majority owner
+TATA MOTORS PASSENGER VEHICLES LTD,TMPV,INE155A01022,Tata Motors Passenger Vehicles Limited,self,,,yes,passenger business after the Oct 2025 demerger
+TATA PASSENGER ELECTRIC MOBILITY LTD,TMPV,INE155A01022,Tata Motors Passenger Vehicles Limited,subsidiary,,,yes,Tata EVs
+TATA MOTORS LTD,TMPV,INE155A01022,Tata Motors Passenger Vehicles Limited,former_name,,2025-09-30,partial,this was its name until October 2025; the demerger took effect on 1 Oct 2025
+TATA MOTORS LTD,TMCV,INE1TAE01010,Tata Motors Limited,self,2025-10-01,,partial,commercial vehicle company since the demerger of 1 Oct 2025
+HERO MOTOCORP LTD,HEROMOTOCO,INE158A01026,Hero MotoCorp Limited,self,,,yes,
+HARLEY DAVIDSON (IMPORTER: HERO MOTOCORP),HEROMOTOCO,INE158A01026,Hero MotoCorp Limited,division,,,no,Hero sells Harley-Davidson in India
+BAJAJ AUTO LTD,BAJAJ-AUTO,INE917I01010,Bajaj Auto Limited,self,,,yes,
+TVS MOTOR COMPANY LTD,TVSMOTOR,INE494B01023,TVS Motor Company Limited,self,,,yes,
+EICHER MOTORS LTD,EICHERMOT,INE066A01021,Eicher Motors Limited,self,,,yes,
+ROYAL-ENFIELD (UNIT OF EICHER LTD),EICHERMOT,INE066A01021,Eicher Motors Limited,division,,,yes,Royal Enfield motorcycles
+VE COMMERCIAL VEHICLES LTD,EICHERMOT,INE066A01021,Eicher Motors Limited,subsidiary,,,yes,joint venture with Volvo; Eicher is the majority owner
+VE COMMERCIAL VEHICLES LTD (VOLVO BUSES DIVISION),EICHERMOT,INE066A01021,Eicher Motors Limited,subsidiary,,,yes,joint venture with Volvo; Eicher is the majority owner
+ASHOK LEYLAND LTD,ASHOKLEY,INE208A01029,Ashok Leyland Limited,self,,,yes,
+ASHOK LEYLAND LTD.,ASHOKLEY,INE208A01029,Ashok Leyland Limited,self,,,yes,same company spelled with a full stop
+ESCORTS KUBOTA LIMITED (AGRI MACHINERY GROUP),ESCORTS,INE042A01014,Escorts Kubota Limited,division,,,yes,tractors
+ESCORTS KUBOTA LIMITED (CONSTRUCTION EQUIPMENT),ESCORTS,INE042A01014,Escorts Kubota Limited,division,,,yes,
+ESCORTS LTD,ESCORTS,INE042A01014,Escorts Kubota Limited,former_name,,,yes,old company name
+OLA ELECTRIC TECHNOLOGIES PVT LTD,OLAELEC,INE0LXG01040,Ola Electric Mobility Limited,subsidiary,,,yes,
+ATHER ENERGY LTD,ATHERENERG,INE0LEZ01016,Ather Energy Limited,self,,,yes,
+HYUNDAI MOTOR INDIA LTD,HYUNDAI,INE0V6F01027,Hyundai Motor India Limited,self,,,yes,
+FORCE MOTORS LIMITED,FORCEMOT,INE451A01017,Force Motors Limited,self,,,yes,

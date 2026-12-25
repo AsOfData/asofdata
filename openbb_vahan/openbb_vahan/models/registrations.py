@@ -17,6 +17,7 @@ from openbb_core.provider.abstract.query_params import QueryParams
 from pydantic import Field
 
 from openbb_vahan.client import IST, MONTHS, REPORT_URL, VahanError, fetch_month_wise
+from openbb_vahan.feed import Links, link_on
 
 STATES = Literal[
     "ALL", "AN", "AP", "AR", "AS", "BR", "CG", "CH", "DD", "DL", "GA", "GJ", "HP",
@@ -26,11 +27,14 @@ STATES = Literal[
 
 
 @lru_cache(maxsize=1)
-def maker_map() -> dict[str, dict[str, str]]:
-    """Dashboard maker name -> listed parent row from maker_map.csv."""
+def maker_map() -> Links:
+    """Dashboard maker name -> its rows in maker_map.csv, one for each listed parent it has had."""
     path = Path(__file__).resolve().parent.parent / "maker_map.csv"
+    links: Links = {}
     with path.open(encoding="utf-8") as f:
-        return {" ".join(r["vahan_maker"].split()): r for r in csv.DictReader(f)}
+        for row in csv.DictReader(f):
+            links.setdefault(" ".join(row["vahan_maker"].split()), []).append(row)
+    return links
 
 
 class VahanRegistrationsQueryParams(QueryParams):
@@ -147,7 +151,7 @@ class VahanRegistrationsFetcher(
             m = MONTHS.index(cell["month"]) + 1
             if m > last_month:
                 continue
-            link = mapping.get(cell["name"], {})
+            link = link_on(mapping, cell["name"], dateType(year, m, 1)) or {}
             sym = link.get("nse_symbol") or None
             if (query.listed_only or wanted) and not sym:
                 continue

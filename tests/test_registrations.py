@@ -77,8 +77,8 @@ def test_rollup_adds_up_a_parents_makers():
 
 @pytest.mark.parametrize("unsure", ["MAHINDRA GUJARAT TRACTOR LIMITED", "TATA MOTORS LTD"])
 def test_rollup_is_partial_when_any_part_is_unverified(unsure):
-    symbol = maker_map()[unsure]["nse_symbol"]
-    sure = [n for n, r in maker_map().items() if r["nse_symbol"] == symbol and r["verified"] == "yes"]
+    symbol = maker_map()[unsure][-1]["nse_symbol"]
+    sure = [n for n, [*_, r] in maker_map().items() if r["nse_symbol"] == symbol and r["verified"] == "yes"]
     for order in ([unsure, *sure], [*sure, unsure]):
         assert {r.mapping_verified for r in run(cells(*order), rollup=True)} == {"partial"}
 
@@ -91,6 +91,13 @@ def test_rollup_of_saved_export_matches_the_saved_api_answer(site):
     got = {(r.nse_symbol, r.month.isoformat()): r.registrations for r in out if r.is_month_complete}
     assert len(want) == 33
     assert got == want
+
+
+def test_a_name_that_changed_company_is_split_by_month():
+    """Tata Motors split on 1 October 2025. Until then this name was the company now called TMPV."""
+    out = run(cells("TATA MOTORS LTD"), year=2025)
+    assert [r.nse_symbol for r in sorted(out, key=lambda r: r.month)] == ["TMPV"] * 9 + ["TMCV"] * 3
+    assert {r.month.month for r in run(cells("TATA MOTORS LTD"), year=2025, symbol="TMCV")} == {10, 11, 12}
 
 
 # Months

@@ -12,8 +12,18 @@ from typing import Any
 
 Table = tuple[str, int]  # a breakdown and a year, such as ("maker", 2026)
 Keep = Callable[[bytes], None]
+Link = dict[str, str]  # one row of a company map: nse_symbol, listed_parent, relation, verified, note and dates
+Links = dict[str, list[Link]]  # name at the source -> the listed company behind it, one row for each stretch of time
 
 FREQUENCIES = {"D": "daily", "M": "monthly", "Q": "quarterly"}  # the codes FRED uses
+
+
+def link_on(links: Links, name: str, day: date) -> Link | None:
+    """The company a name belonged to on a day. valid_from and valid_to are both included; empty means no limit."""
+    for link in links.get(name, []):
+        if (link["valid_from"] or "0001-01-01") <= day.isoformat() <= (link["valid_to"] or "9999-12-31"):
+            return link
+    return None
 
 
 def load_page(feed_id: str) -> dict[str, Any]:
@@ -46,7 +56,7 @@ class Feed:
     # Reads one table. It must give the exact original file to `keep` before reading it, and raise an
     # error if anything about the table looks wrong. The collector does everything else.
     fetch: Callable[[str, int, Keep], list[Count]]
-    links: Callable[[], dict[str, dict[str, str]]]  # name at the source -> the listed company behind it
+    links: Callable[[], Links]
     page: dict[str, Any]  # its wording and breakdowns, for the dashboard
     frequency: str = "M"  # a key of FREQUENCIES
     decimals: bool = False  # whether its numbers can have decimals; do not change it once a feed has data

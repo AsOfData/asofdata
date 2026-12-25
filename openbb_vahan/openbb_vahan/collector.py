@@ -14,6 +14,7 @@ import argparse
 import calendar
 import io
 import json
+import logging
 import sys
 import time
 from collections.abc import Callable
@@ -31,6 +32,8 @@ from openbb_vahan.client import IST
 from openbb_vahan.feed import Count, Feed, Table
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError, upload
+
+log = logging.getLogger(__name__)
 
 STATE = "ALL"
 SCHEMA_VERSION = 1  # raise this whenever the columns or their meaning change
@@ -164,19 +167,19 @@ def collect(root: Path, feed: Feed, tables: list[Table], attempts: int = 3, wait
     return results
 
 
-def _finish(args: argparse.Namespace, started: datetime, tables: list[tuple[str, int]],
+def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: list[Table],
             results: list[dict[str, Any]], stopped: str | None = None) -> int:
     """Upload what was saved, then print and email how the run went. Returns the exit code."""
     failed = [r for r in results if r["error"] is not None]
     for r in failed:
-        print(f"FAILED {r['dimension']} {r['year']}: {r['error']}", file=sys.stderr)
-    print(f"{len(results) - len(failed)} of {len(tables)} tables saved")
+        print(f"FAILED {feed.name} {r['dimension']} {r['year']}: {r['error']}", file=sys.stderr)
+    print(f"{feed.name}: {len(results) - len(failed)} of {len(tables)} tables saved")
 
     outcome: dict[str, str] = {}
     stored = [f"This PC: {args.data_dir.resolve()}"]
     if args.hf_dataset:
         try:
-            outcome["upload"] = upload(args.data_dir, args.hf_dataset)
+            outcome["upload"] = upload(args.data_dir, args.hf_dataset, feed.id)
             print(f"Upload: {outcome['upload']}")
             stored.append(f"Hugging Face (private): https://huggingface.co/datasets/{args.hf_dataset}")
         except UploadError as e:
@@ -185,7 +188,7 @@ def _finish(args: argparse.Namespace, started: datetime, tables: list[tuple[str,
 
     emailed = True
     try:
-        notify.send(notify.build_report(started, datetime.now(IST), tables, results, stopped,
+        notify.send(notify.build_report(feed.name, started, datetime.now(IST), tables, results, stopped,
                                         stored=stored, **outcome))
     except (OSError, ValueError, KeyringError, notify.EmailNotSet) as e:  # SMTP errors are OSErrors
         emailed = False
@@ -198,29 +201,49 @@ def _finish(args: argparse.Namespace, started: datetime, tables: list[tuple[str,
     return 0 if emailed else 2
 
 
+def _run_feed(args: argparse.Namespace, feed: Feed) -> int:
+    """Collect one feed, upload it if asked, and report it. Returns its exit code."""
+    started = datetime.now(IST)
+    tables: list[Table] = []
+    results: list[dict[str, Any]] = []
+    try:
+        tables = feed.tables(started)
+        for table in tables:
+            results += collect(args.data_dir, feed, [table], sleep=time.sleep)
+    except Exception as e:
+        _finish(args, feed, started, tables, results, stopped=f"{type(e).__name__}: {e}")
+        raise
+    return _finish(args, feed, started, tables, results)
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Collect the daily tables, upload them if asked, then email a report.
+    """Run each feed from start to finish by itself, so trouble in one does not stop the next.
 
     Returns 1 if any table could not be saved, 3 if they were saved but not uploaded,
-    or 2 if only the email failed.
+    or 2 if only an email failed. A feed that crashed is raised again once the others are done.
     """
-    parser = argparse.ArgumentParser(description="Save today's Vahan tables to an append-only archive.")
+    parser = argparse.ArgumentParser(description="Save today's tables to an append-only archive.")
     parser.add_argument("--data-dir", type=Path, required=True, help="folder that holds the archive")
+    parser.add_argument("--feed", action="append", choices=sorted(FEEDS),
+                        help="collect only this feed; can be repeated (default: every feed)")
     parser.add_argument("--hf-dataset", metavar="OWNER/NAME",
                         help="private Hugging Face dataset to copy the archive to")
     args = parser.parse_args(argv)
 
-    started = datetime.now(IST)
-    feed = FEEDS["vahan"]
-    tables = feed.tables(started)
-    results: list[dict[str, Any]] = []
-    try:
-        for table in tables:
-            results += collect(args.data_dir, feed, [table], sleep=time.sleep)
-    except Exception as e:
-        _finish(args, started, tables, results, stopped=f"{type(e).__name__}: {e}")
-        raise
-    return _finish(args, started, tables, results)
+    codes = []
+    crashes: list[Exception] = []
+    for name, feed in FEEDS.items():
+        if args.feed and name not in args.feed:
+            continue
+        try:
+            codes.append(_run_feed(args, feed))
+        except Exception as e:
+            print(f"STOPPED {feed.name}: {type(e).__name__}: {e}", file=sys.stderr)
+            log.exception("%s stopped", feed.name)
+            crashes.append(e)
+    if crashes:
+        raise crashes[0]
+    return next((code for code in (1, 3, 2) if code in codes), 0)
 
 
 if __name__ == "__main__":

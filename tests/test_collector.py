@@ -58,7 +58,7 @@ def uploads(monkeypatch):
     """Catch every upload, so no test can start one. Notes how many records were saved by then."""
     calls = []
 
-    def upload(root, dataset):
+    def upload(root, dataset, source):
         calls.append((dataset, len(records(root))))
         return "30 new files sent and checked"
 
@@ -344,7 +344,7 @@ def test_command_fails_when_a_table_fails(site, tmp_path, monkeypatch, capsys):
     assert main(["--data-dir", str(tmp_path)]) == 1
     printed = capsys.readouterr()
     assert "1 of 2 tables saved" in printed.out
-    assert "FAILED fuel 2026" in printed.err
+    assert "FAILED Vahan fuel 2026" in printed.err
 
 
 def test_command_needs_a_data_folder(capsys):
@@ -458,7 +458,7 @@ def test_failed_table_outranks_a_failed_email(site, tmp_path, monkeypatch):
 
 
 def upload_fails(monkeypatch):
-    def broken(root, dataset):
+    def broken(root, dataset, source):
         raise UploadError("offline")
 
     monkeypatch.setattr(collector, "upload", broken)

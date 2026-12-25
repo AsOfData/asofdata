@@ -130,7 +130,7 @@ The first read of a table takes about 10 seconds. A warning about `numpy` and `p
 
 ## Run the daily collector
 
-Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
+It collects every feed in `feeds.py`; for now that is Vahan. Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
 
 ```powershell
 .venv\Scripts\python.exe -m openbb_vahan.collector --data-dir D:\asofdata-archive
@@ -138,13 +138,15 @@ Vahan overwrites old counts, so a day that is not saved cannot be fetched again.
 
 If you set up `.venv` before the collector was added, repeat the `uv pip install` line above first: it needs `pyarrow`, `keyring` and `huggingface_hub`.
 
+Each feed runs from start to finish by itself: collect, upload, email. If one fails or crashes, the others still run. To run only one, add `--feed vahan`.
+
 Use a data folder outside this repo, on a disk that is backed up. What it saves is described in [openbb_vahan/README.md](openbb_vahan/README.md#daily-collector).
 
 | Exit code | Meaning |
 |---|---|
 | 0 | All good |
-| 1 | A table could not be saved |
-| 2 | Only the email failed |
+| 1 | A table could not be saved, or a feed crashed. If several things failed, this one is given |
+| 2 | Only an email failed |
 | 3 | Saved on this PC, but the upload failed |
 
 ### The copy on Hugging Face
@@ -161,7 +163,7 @@ The token is then kept in a plain file in your user folder, so keep it limited t
 
 ### The email after each run
 
-Every run ends by emailing `asofdata@gmail.com` the collection time, the number of tables saved, the reason for any failure, where the data is stored, and how the upload went. Hugging Face is listed as a place only if every file sent was checked and no earlier one has changed. The email goes out after the data is saved and the upload has been tried, so an email problem never loses a day. If the PC is off or the run is killed, no email comes, so a missing email also means something is wrong.
+Every feed's run ends by emailing `asofdata@gmail.com` the collection time, the number of tables saved, the reason for any failure, where the data is stored, and how the upload went. Hugging Face is listed as a place only if every file sent was checked and no earlier one has changed. The email goes out after the data is saved and the upload has been tried, so an email problem never loses a day. If the PC is off or the run is killed, no email comes, so a missing email also means something is wrong.
 
 Set it up once on each PC that runs the collector:
 
@@ -188,7 +190,7 @@ uv pip install --no-deps --reinstall-package openbb-vahan ./openbb_vahan
 .venv\Scripts\python.exe -m openbb_vahan.schedule install --data-dir D:\asofdata-archive --hf-dataset OWNER/NAME
 ```
 
-- **When:** every day at 8 pm IST. It looks again at 9, 10 and 11 pm, and collects only if that evening's tables are not all saved yet. A run you started by hand after 8 pm counts.
+- **When:** every day at 8 pm IST. It looks again at 9, 10 and 11 pm, and collects only the feeds whose tables for that evening are not all saved yet. A run you started by hand after 8 pm counts.
 - **If the PC was off or asleep at 8 pm:** it runs soon after the PC is next on. Those figures are saved with the time they were really collected.
 - **You must be signed in to Windows.** A locked screen is fine. The email password and Hugging Face login are readable only while you are signed in.
 - **No window opens.** What each run printed is in `logs` in the data folder, one file per month. Logs are not uploaded.

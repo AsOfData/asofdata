@@ -22,11 +22,11 @@ class EmailNotSet(RuntimeError):
     """This PC has no email password saved."""
 
 
-def build_report(started: datetime, finished: datetime, tables: list[tuple[str, int]],
+def build_report(feed: str, started: datetime, finished: datetime, tables: list[tuple[str, int]],
                  results: list[dict[str, Any]], stopped: str | None = None,
                  upload: str = "not set up", upload_error: str | None = None,
                  stored: Sequence[str] = ()) -> EmailMessage:
-    """Describe a run. `results` has one record per table tried, in the order of `tables`.
+    """Describe a run of one feed. `results` has one record per table tried, in the order of `tables`.
 
     stopped: why the run ended early, if it did. The next table in line is where it stopped.
     upload, upload_error: how the copy to Hugging Face went, or why it failed.
@@ -38,6 +38,8 @@ def build_report(started: datetime, finished: datetime, tables: list[tuple[str, 
         reasons = [f"the run stopped here: {stopped}"] + ["not tried"] * len(tables)
         left = tables[len(results):]
         failures += [f"- {name} {year}: {why}" for (name, year), why in zip(left, reasons, strict=False)]
+        if not left:
+            failures.append(f"- {reasons[0]}")
 
     end_format = "%H:%M:%S" if started.date() == finished.date() else "%Y-%m-%d %H:%M:%S"
     status = "FAILED" if failures else "UPLOAD FAILED" if upload_error is not None else "OK"
@@ -50,7 +52,7 @@ def build_report(started: datetime, finished: datetime, tables: list[tuple[str, 
             places = ["Stored in: nothing was saved in this run"]
     message = EmailMessage()
     message["Subject"] = (
-        f"Vahan collector {status}: {saved} of {len(tables)} tables saved, {started:%Y-%m-%d}"
+        f"{feed} collector {status}: {saved} of {len(tables)} tables saved, {started:%Y-%m-%d}"
     )
     message["From"] = message["To"] = ADDRESS
     message.set_content("\n".join([

@@ -3,15 +3,18 @@
 import json
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
 
+from archive_maker import FLIGHTS
 from openbb_vahan import collector, schedule
 from openbb_vahan.client import IST
-from openbb_vahan.vahan_feed import daily_tables
+from openbb_vahan.feeds import FEEDS
+from openbb_vahan.vahan_feed import VAHAN, daily_tables
 
 EIGHT = datetime(2026, 12, 24, 20, 0, tzinfo=IST)
 DATASET = "owner/name"
@@ -67,12 +70,12 @@ def log(root):
 
 def test_collects_into_the_archive_and_uploads(tmp_path, collections):
     assert run(tmp_path) == 0
-    assert collections == [["--data-dir", str(tmp_path), "--hf-dataset", DATASET]]
+    assert collections == [["--data-dir", str(tmp_path), "--feed", "vahan", "--hf-dataset", DATASET]]
 
 
 def test_uploads_only_if_asked(tmp_path, collections):
     schedule.main(["run", "--data-dir", str(tmp_path)])
-    assert collections == [["--data-dir", str(tmp_path)]]
+    assert collections == [["--data-dir", str(tmp_path), "--feed", "vahan"]]
 
 
 @pytest.mark.parametrize("now", [EIGHT + timedelta(hours=1), EIGHT + timedelta(hours=13)])
@@ -171,6 +174,30 @@ def test_works_with_no_window_to_print_to(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "stdout", None)
     monkeypatch.setattr(sys, "stderr", None)
     assert run(tmp_path) == 0
+
+
+def test_only_a_feed_that_is_not_saved_yet_runs_again(tmp_path, collections, monkeypatch):
+    monkeypatch.setitem(FEEDS, "flights", FLIGHTS)
+    save(tmp_path, EIGHT)
+    run(tmp_path)
+    assert collections == [["--data-dir", str(tmp_path), "--feed", "flights", "--hf-dataset", DATASET]]
+
+
+def test_one_feeds_tables_do_not_count_for_another(tmp_path, collections, monkeypatch):
+    monkeypatch.setitem(FEEDS, "flights", replace(FLIGHTS, tables=VAHAN.tables))
+    save(tmp_path, EIGHT)
+    run(tmp_path)
+    assert "flights" in collections[0]
+
+
+def test_a_feed_whose_tables_cannot_be_listed_does_not_stop_the_others(tmp_path, collections, monkeypatch):
+    def crash(now):
+        raise KeyError("a mistake in the feed")
+
+    monkeypatch.setitem(FEEDS, "flights", replace(FLIGHTS, tables=crash))
+    run(tmp_path)
+    [argv] = collections
+    assert {"vahan", "flights"} <= set(argv)
 
 
 # Setting up the task

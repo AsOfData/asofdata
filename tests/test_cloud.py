@@ -56,7 +56,7 @@ def collect(tmp_path, monkeypatch, hub):
             ("fuel", when.year): {"PETROL": [100] * 10 + [november, when.day]},
             ("norms", when.year): "page changed",
         })
-        hf_upload.upload(pc, DATASET)
+        hf_upload.upload(pc, DATASET, "vahan")
         return pc
 
     return run

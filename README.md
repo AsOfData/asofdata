@@ -161,6 +161,18 @@ uvx --from huggingface_hub hf auth login
 
 The token is then kept in a plain file in your user folder, so keep it limited to that dataset. Never put it in this repo, a command or a chat.
 
+#### Testing the copy
+
+A copy nobody has restored is only a hope. This brings the whole archive back from Hugging Face into a temporary folder and compares every file's fingerprint and content with its record and with this PC:
+
+```powershell
+.venv\Scripts\python.exe -m openbb_vahan.restore_test --data-dir D:\asofdata-archive --hf-dataset OWNER/NAME
+```
+
+It changes nothing in the archive or the dataset. The result is saved in `restores` in the data folder and emailed. The evening task below runs it by itself once a month, and tries again at its next look if it fails.
+
+There is no third copy yet. Add one with another provider before the first customer.
+
 ### The email after each run
 
 Every feed's run ends by emailing `asofdata@gmail.com` the collection time, the number of tables saved, the reason for any failure, where the data is stored, and how the upload went. Hugging Face is listed as a place only if every file sent was checked and no earlier one has changed. The email goes out after the data is saved and the upload has been tried, so an email problem never loses a day. If the PC is off or the run is killed, no email comes, so a missing email also means something is wrong.
@@ -195,6 +207,7 @@ uv pip install --no-deps --reinstall-package openbb-vahan ./openbb_vahan
 - **You must be signed in to Windows.** A locked screen is fine. The email password and Hugging Face login are readable only while you are signed in.
 - **No window opens.** What each run printed is in `logs` in the data folder, one file per month. Logs are not uploaded.
 - **Keep a VPN off in the evening.** Vahan may not answer through one. Each try that fails sends its own email, so a bad evening can send up to four.
+- **Once a month** it also [tests the copy on Hugging Face](#testing-the-copy). Exit code 4 means only that test failed.
 - A failed upload alone is not tried again the same evening. The next collection sends what is missing.
 
 Check it, start it now, or remove it:

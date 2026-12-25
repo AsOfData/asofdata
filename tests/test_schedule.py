@@ -11,7 +11,7 @@ from xml.etree import ElementTree
 import pytest
 
 from archive_maker import FLIGHTS
-from openbb_vahan import collector, schedule
+from openbb_vahan import collector, restore_test, schedule
 from openbb_vahan.client import IST
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.vahan_feed import VAHAN, daily_tables
@@ -47,6 +47,19 @@ def collections(monkeypatch):
         return 0
 
     monkeypatch.setattr(collector, "main", main)
+    return calls
+
+
+@pytest.fixture(autouse=True)
+def restores(monkeypatch):
+    """Catch every restore test. Each one passes until a test says otherwise."""
+    calls = []
+
+    def main(argv):
+        calls.append(argv)
+        return 0
+
+    monkeypatch.setattr(restore_test, "main", main)
     return calls
 
 
@@ -139,6 +152,35 @@ def test_passes_on_the_collectors_exit_code(tmp_path, monkeypatch):
     monkeypatch.setattr(collector, "main", lambda argv: 3)
     assert run(tmp_path) == 3
     assert "exit code 3" in log(tmp_path)
+
+
+def test_the_second_copy_is_restored_once_a_month_after_collecting(tmp_path, collections, restores, monkeypatch):
+    monkeypatch.setattr(restore_test, "main", lambda argv: restores.append((argv, len(collections))) or 0)
+    assert run(tmp_path) == 0
+    assert restores == [(["--data-dir", str(tmp_path), "--hf-dataset", DATASET], 1)]
+    (tmp_path / "restores").mkdir()
+    (tmp_path / "restores" / "2026-12-24T200500.json").write_text('{"problems": []}', encoding="utf-8")
+    run(tmp_path)
+    assert len(restores) == 1
+
+
+def test_a_restore_test_still_due_runs_when_there_is_nothing_to_collect(tmp_path, collections, restores, clock):
+    save(tmp_path, EIGHT)
+    clock.now_is = EIGHT + timedelta(hours=1)
+    assert run(tmp_path) == 0
+    assert (len(collections), len(restores)) == (0, 1)
+
+
+def test_there_is_nothing_to_restore_without_a_second_copy(tmp_path, restores):
+    schedule.main(["run", "--data-dir", str(tmp_path)])
+    assert restores == []
+
+
+@pytest.mark.parametrize(("collected", "code"), [(0, 4), (1, 1)])
+def test_a_failed_restore_test_gives_its_own_exit_code(tmp_path, monkeypatch, collected, code):
+    monkeypatch.setattr(collector, "main", lambda argv: collected)
+    monkeypatch.setattr(restore_test, "main", lambda argv: 1)
+    assert run(tmp_path) == code
 
 
 def test_logs_what_the_collector_says(tmp_path):

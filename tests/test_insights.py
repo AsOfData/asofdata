@@ -10,6 +10,7 @@ import pyarrow.parquet as pq
 import pytest
 
 from archive_maker import FLIGHTS, at, save, save_flights
+from openbb_vahan import insights
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.insights import Archive, sector_map
@@ -174,6 +175,19 @@ def test_unknown_company_is_an_error(root):
 def test_revisions_show_each_value_we_knew(root):
     points = Archive(root).revisions("MARUTI", "2026-11", at(23))
     assert [(p["known_at"], p["value"]) for p in points] == [(at(13).isoformat(), 200), (at(14).isoformat(), 212)]
+
+
+def test_only_the_numbers_of_listed_companies_are_taken_out_one_by_one(tmp_path, monkeypatch):
+    """A maker table has 25,000 rows, and the chart reads one table for every evening of the year."""
+    others = {f"SMALL MAKER {i}": year_of(3, 1) for i in range(200)}
+    save(monkeypatch, tmp_path, at(13), {("maker", 2026): {MARUTI: year_of(200, 50), ASHOK: year_of(40, 5), **others}})
+    handled = []
+    plain = insights._plain
+    monkeypatch.setattr(insights, "_plain", lambda value: handled.append(value) or plain(value))
+    archive = Archive(tmp_path)
+    assert [p["value"] for p in archive.revisions("MARUTI", "2026-11", at(23))] == [200]
+    assert archive.overview(at(23))["total"] == 200 + 40 + 200 * 3
+    assert len(handled) <= 2 * 12 + 12  # two companies' months, and one total for each month
 
 
 def test_revisions_stop_at_the_replay_time(root):

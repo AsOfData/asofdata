@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -11,14 +12,27 @@ NSE_LIST = ROOT / "nse_equity_list.csv"
 FINGERPRINTS = ROOT / "ci" / "saved_data.sha256"
 MUST_BE_LISTED = {"probe_export.xlsx"}
 
-COLUMNS = ["vahan_maker", "nse_symbol", "listed_parent", "relation", "verified", "note"]
+COLUMNS = ["vahan_maker", "nse_symbol", "isin", "listed_parent", "relation", "valid_from", "valid_to",
+           "verified", "note"]
 RELATIONS = {"self", "division", "subsidiary", "former_name"}
 VERIFIED = {"yes", "partial", "no"}
 
 
+def period_of(row: dict[str, str]) -> tuple[date, date]:
+    """The first and last day a row holds for. An empty date means no limit."""
+    first, last = row["valid_from"] or "0001-01-01", row["valid_to"] or "9999-12-31"
+    try:
+        period = date.fromisoformat(first), date.fromisoformat(last)
+    except ValueError as e:
+        raise ValueError(f"{e}; it is not a date like 2025-10-01") from e
+    if period[0] > period[1]:
+        raise ValueError("it ends before it starts")
+    return period
+
+
 def check_maker_map() -> list[str]:
     with NSE_LIST.open(encoding="utf-8", newline="") as f:
-        symbols = {row["SYMBOL"].strip() for row in csv.DictReader(f)}
+        symbols = {row["SYMBOL"].strip(): row[" ISIN NUMBER"].strip() for row in csv.DictReader(f)}
     with MAKER_MAP.open(encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
         if reader.fieldnames != COLUMNS:
@@ -28,7 +42,7 @@ def check_maker_map() -> list[str]:
         return ["maker_map.csv: no rows"]
 
     errors = []
-    seen: dict[str, int] = {}
+    seen: dict[str, list[tuple[int, date, date]]] = {}
     for line, row in enumerate(rows, start=2):
         where = f"maker_map.csv line {line}"
         if None in row or None in row.values():
@@ -38,16 +52,22 @@ def check_maker_map() -> list[str]:
         maker = " ".join(row["vahan_maker"].split())
         if not maker or not row["listed_parent"].strip():
             errors.append(f"{where}: vahan_maker and listed_parent must be filled in")
-        if maker in seen:
-            errors.append(f"{where}: {maker!r} is already on line {seen[maker]}")
-        seen.setdefault(maker, line)
+        try:
+            first, last = period_of(row)
+            errors += [f"{where}: the dates of {maker!r} overlap with line {other}"
+                       for other, start, end in seen.get(maker, []) if first <= end and start <= last]
+            seen.setdefault(maker, []).append((line, first, last))
+        except ValueError as e:
+            errors.append(f"{where}: {e}")
         if row["relation"] not in RELATIONS:
             errors.append(f"{where}: relation {row['relation']!r} is not one of {sorted(RELATIONS)}")
         if row["verified"] not in VERIFIED:
             errors.append(f"{where}: verified {row['verified']!r} is not one of {sorted(VERIFIED)}")
         if row["nse_symbol"] not in symbols:
             errors.append(f"{where}: {row['nse_symbol']!r} is not in nse_equity_list.csv")
-    print(f"maker_map.csv: {len(rows)} makers checked against {len(symbols)} NSE symbols")
+        elif row["isin"] != symbols[row["nse_symbol"]]:
+            errors.append(f"{where}: ISIN {row['isin']!r} is not the one NSE lists for {row['nse_symbol']}")
+    print(f"maker_map.csv: {len(seen)} makers checked against {len(symbols)} NSE symbols")
     return errors
 
 

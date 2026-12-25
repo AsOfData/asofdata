@@ -49,7 +49,7 @@ def company(view, symbol):
 
 
 def test_every_mapped_company_has_one_sector_and_a_valid_isin():
-    assert set(sector_map()) == {row["nse_symbol"] for row in maker_map().values()}
+    assert set(sector_map()) == {row["nse_symbol"] for rows in maker_map().values() for row in rows}
     for row in sector_map().values():
         digits = "".join(str(int(c, 36)) for c in row["isin"])
         doubled = [int(d) * (2 if i % 2 else 1) for i, d in enumerate(reversed(digits))]

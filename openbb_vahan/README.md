@@ -113,12 +113,12 @@ With `--hf-dataset OWNER/NAME`, the dashboard shows the dataset instead of a fol
 
 The design follows [FRED/ALFRED](https://fred.stlouisfed.org/docs/api/fred/realtime_period.html), which keeps each value with the dates it was current. The frequency codes are FRED's too. `is_additive` settles what FRED leaves to the reader, who must choose sum, average or end of period. Like FRED, which sends each value as text, we keep decimals exactly as published and never as rounded floats. It differs in five ways: `known_at` is an exact time, not a date; `published_at` keeps the source's own time apart from ours, as market-data vendors do; the period has an explicit end; unfinished months are marked; and each row leads back to its source file.
 
-Rows carry no stock symbols or ISINs. Those change with mergers and renames, so they belong in a separate, dated company table.
+Rows carry no stock symbols or ISINs. Those change with mergers and renames, so they are kept apart, in `maker_map.csv`. Each row there has the company's ISIN, and `valid_from` and `valid_to`, the first and last day it holds for. An empty date means no limit is known. When a name moves to another company, end its row and add a new one: old numbers then stay with the right company. The checks refuse overlapping dates, and an ISIN that is not in NSE's list.
 
 ## Known gaps (next work)
 
 - **M&M mixes products.** M&M's rollup combines tractors, SUVs and three-wheelers. It needs a split by vehicle category before it is comparable to reported segment volumes.
-- **TATA MOTORS LTD history.** Before the October 2025 demerger, this maker's rows include passenger vehicles. Its mapping is marked `partial`.
+- **TATA MOTORS LTD history.** Until the demerger of 1 October 2025 this name was the company now listed as TMPV, so its earlier months count for TMPV and later ones for TMCV. TMPV's own series therefore drops in October 2025. Both rows stay marked `partial` until someone checks them.
 - **Fuel labels are raw.** Battery EVs appear as both `PURE EV` and `ELECTRIC(BOV)`. A cleaned fuel grouping is still to do.
 - **The endpoint still reads Vahan live.** Only the sector dashboard reads the collector's saved copies.
 - **Sectors have no history yet.** `sector_map.csv` holds each company's NSE sector and ISIN from NSE's published index list on the `checked_on` date. Replaying an earlier day still shows today's sector. NSE's terms for commercial use of these labels are not confirmed.

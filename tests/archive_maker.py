@@ -48,8 +48,8 @@ def _nothing_served(dimension, year, keep):
 FLIGHTS = Feed(
     id="flights", name="Flights", url="https://flights.example", metric="passengers", unit="passengers",
     main="airline", tables=lambda now: [("airline", now.year)], fetch=_nothing_served,
-    links=lambda: {"BIG AIR": {"nse_symbol": "MARUTI", "listed_parent": "Big Air Limited", "relation": "self",
-                               "verified": "yes", "note": ""}},
+    links=lambda: {"BIG AIR": [{"nse_symbol": "MARUTI", "listed_parent": "Big Air Limited", "relation": "self",
+                                "valid_from": "", "valid_to": "", "verified": "yes", "note": ""}]},
     page={"name": "Air passengers", "breakdowns": {}},
 )
 

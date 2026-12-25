@@ -135,7 +135,7 @@ function drawCompany(page, revisions) {
     h('div', { class: 'split' },
       panel(`How ${monthName(state.month)} changed as we collected it`,
         revisions.length < 2 ? empty('Needs at least two collections. Each daily run adds a point.')
-          : [lineChart({ labels: revisions.map((r) => shortDay(r.known_at)), series: [{ name: 'Count we held', color: 'var(--series-1)', values }], exact: number, format: (v) => number(Math.round(v)), fromZero: false, step: true, label: 'Value by collection time' }),
+          : [lineChart({ labels: revisions.map((r) => shortDay(r.known_at)), series: [{ name: 'Count we held', color: 'var(--series-1)', values }], exact: number, format: (v) => number(values.every(Number.isInteger) ? Math.round(v) : v), fromZero: false, step: true, label: 'Value by collection time' }),
             note(`${moved === 0 ? 'No change' : `${moved > 0 ? '+' : ''}${number(moved)} (${signed(moved / values[0], 2)})`} between the first and last collection. The scale does not start at zero.`)]),
       panel(`Proof for ${monthName(month.month)}`, proof(month), note('This fingerprints the saved copy of the source’s original file again. It does not yet carry an outside timestamp.'))),
     panel(`Names counted for ${page.symbol} in ${monthName(state.month)}`, table([[feed.source_name, ''], [feed.measure, 'num'], ['Link', ''], ['Checked', ''], ['Note', '']],

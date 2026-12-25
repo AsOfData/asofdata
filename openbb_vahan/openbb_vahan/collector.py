@@ -19,6 +19,7 @@ import sys
 import time
 from collections.abc import Callable
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,8 @@ log = logging.getLogger(__name__)
 STATE = "ALL"
 SCHEMA_VERSION = 1  # raise this whenever the columns or their meaning change
 
+DIGITS, PLACES = 38, 10  # of a decimal: 28 digits before the point and 10 after
+
 SCHEMA = pa.schema([
     ("source", pa.string()),
     ("metric", pa.string()),
@@ -48,28 +51,45 @@ SCHEMA = pa.schema([
     ("period_end", pa.date32()),  # the last day itself, not the day after
     ("frequency", pa.string()),
     ("is_period_complete", pa.bool_()),
-    ("value", pa.int64()),
+    ("value", pa.int64()),  # a decimal in feeds that have them
     ("unit", pa.string()),
     ("known_at", pa.timestamp("us", tz="+05:30")),
     ("source_hash", pa.string()),
     ("snapshot_id", pa.string()),
     ("schema_version", pa.int32()),
 ])
+DECIMAL_SCHEMA = SCHEMA.set(SCHEMA.get_field_index("value"), pa.field("value", pa.decimal128(DIGITS, PLACES)))
 
 
-def _month_end(start: date) -> date:
-    return start.replace(day=calendar.monthrange(start.year, start.month)[1])
+def _period_end(frequency: str, start: date) -> date:
+    """The last day of the period that starts on this day."""
+    if frequency == "D":
+        return start
+    months = {"M": 1, "Q": 3}[frequency]
+    if start.day != 1 or (start.month - 1) % months:
+        raise ValueError(f"{start} does not start a period")
+    last_month = start.month + months - 1
+    return date(start.year, last_month, calendar.monthrange(start.year, last_month)[1])
+
+
+def _is_exact(value: object, decimals: bool) -> bool:
+    """Whether the table can hold this number without changing it. Parquet itself would cut 1.5 to 1."""
+    if type(value) is int:
+        return abs(value) < (10 ** (DIGITS - PLACES) if decimals else 2**63)
+    if not decimals or not isinstance(value, Decimal) or not value.is_finite():
+        return False
+    return value.as_tuple().exponent >= -PLACES and abs(value) < 10 ** (DIGITS - PLACES)  # type: ignore[operator]
 
 
 def _to_rows(feed: Feed, counts: list[Count], asked: datetime, **same: Any) -> list[dict[str, Any]]:
     """One row per count, leaving out periods that had not started when we asked. `same` is on every row."""
     rows = []
     for count in counts:
-        if count.period_start.day != 1:
-            raise ValueError(f"{count.period_start} does not start a period")
+        end = _period_end(feed.frequency, count.period_start)
         if count.period_start > asked.date():
             continue
-        end = _month_end(count.period_start)
+        if not _is_exact(count.value, feed.decimals):
+            raise ValueError(f"{count.value!r} for {count.name}, {count.period_start} cannot be kept exactly")
         rows.append({
             "source": feed.id,
             "metric": feed.metric,
@@ -77,7 +97,7 @@ def _to_rows(feed: Feed, counts: list[Count], asked: datetime, **same: Any) -> l
             "entity": count.name,
             "period_start": count.period_start,
             "period_end": end,
-            "frequency": "M",
+            "frequency": feed.frequency,
             # Judged by when we asked: the source may have counted before a midnight that passed since.
             "is_period_complete": end < asked.date(),
             "value": count.value,
@@ -93,9 +113,9 @@ def _snapshot_id(feed: Feed, known_at: datetime, dimension: str, year: int, atte
     return f"{feed.id}-{known_at:%Y%m%dT%H%M%S%f}-{dimension}-{year}-{STATE}-try{attempt}"
 
 
-def _to_parquet(rows: list[dict[str, Any]]) -> bytes:
+def _to_parquet(rows: list[dict[str, Any]], decimals: bool) -> bytes:
     out = io.BytesIO()
-    pq.write_table(pa.Table.from_pylist(rows, schema=SCHEMA), out)
+    pq.write_table(pa.Table.from_pylist(rows, schema=DECIMAL_SCHEMA if decimals else SCHEMA), out)
     return out.getvalue()
 
 
@@ -134,7 +154,7 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int) ->
     known_at = arrived.get("known_at") or datetime.now(IST)
     snapshot_id = _snapshot_id(feed, known_at, dimension, year, attempt)
     if error is None:
-        write_once(root / table_name(feed.id, f"{known_at:%Y-%m}", snapshot_id), _to_parquet(rows))
+        write_once(root / table_name(feed.id, f"{known_at:%Y-%m}", snapshot_id), _to_parquet(rows, feed.decimals))
     record = {
         "snapshot_id": snapshot_id,
         "schema_version": SCHEMA_VERSION,

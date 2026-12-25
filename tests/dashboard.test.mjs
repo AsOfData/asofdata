@@ -54,6 +54,13 @@ test('an axis not from zero leaves room on both sides, in whole numbers', () => 
   assert.ok(Number.isInteger(low) && Number.isInteger(high))
 })
 
+test('an axis for decimals fits the data, not whole numbers', () => {
+  const [low, high] = logic.axisRange([0.51, 0.53], false)
+  assert.ok(low < 0.51 && low > 0.4 && high > 0.53 && high < 0.6)
+  const [under, over] = logic.axisRange([0.5, 0.5], false)
+  assert.ok(under < 0.5 && over > 0.5)
+})
+
 test('an axis works when every value is the same', () => {
   const [low, high] = logic.axisRange([50, 50], false)
   assert.ok(low < 50 && high > 50)

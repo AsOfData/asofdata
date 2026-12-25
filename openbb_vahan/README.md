@@ -90,16 +90,16 @@ With `--hf-dataset OWNER/NAME`, the dashboard shows the dataset instead of a fol
 | `source`, `metric` | `vahan`, `registrations` |
 | `dimension`, `entity` | The breakdown, and the name exactly as Vahan gives it (extra spaces removed) |
 | `state` | `ALL` for all India |
-| `period_start`, `period_end` | First and last day of the month, both included |
-| `frequency` | `M` for monthly |
-| `is_period_complete` | Whether the month was over when we asked. Not a promise that the count is final: late entries still raise finished months |
-| `value`, `unit` | The count, in `vehicles` |
-| `known_at` | When the export arrived, as an exact time in IST |
+| `period_start`, `period_end` | First and last day of the period, both included |
+| `frequency` | `D` for daily, `M` for monthly, `Q` for quarterly. Vahan is monthly |
+| `is_period_complete` | Whether the period was over when we asked. Not a promise that the number is final: late entries still raise finished months |
+| `value`, `unit` | The number, and what it counts. Whole numbers for Vahan, in `vehicles`. In a feed with decimals, an exact decimal with up to 10 places |
+| `known_at` | When the original file arrived, as an exact time in IST |
 | `source_hash` | SHA-256 of the raw export, which is also its file name in `raw/` |
 | `snapshot_id` | One attempt at one table. Its Parquet file and its record in `captures/` have the same name |
 | `schema_version` | Raised whenever the columns or their meaning change |
 
-The design follows [FRED/ALFRED](https://fred.stlouisfed.org/docs/api/fred/realtime_period.html), which keeps each value with the dates it was current. It differs in four ways: `known_at` is an exact time, not a date; the period has an explicit end; unfinished months are marked; and each row leads back to its source file.
+The design follows [FRED/ALFRED](https://fred.stlouisfed.org/docs/api/fred/realtime_period.html), which keeps each value with the dates it was current. The frequency codes are FRED's too. Like FRED, which sends each value as text, we keep decimals exactly as published and never as rounded floats. It differs in four ways: `known_at` is an exact time, not a date; the period has an explicit end; unfinished months are marked; and each row leads back to its source file.
 
 Rows carry no stock symbols or ISINs. Those change with mergers and renames, so they belong in a separate, dated company table.
 

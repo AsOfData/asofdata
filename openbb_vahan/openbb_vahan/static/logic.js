@@ -43,6 +43,10 @@ export function axisRange(values, fromZero) {
     return [0, [1, 2, 4, 6, 8, 10].find((step) => step * size >= high) * size]
   }
   const low = Math.min(...values)
+  if (!values.every(Number.isInteger)) {
+    const space = (high - low) * 0.2 || Math.abs(high) * 0.1
+    return [low - space, high + space]
+  }
   const room = Math.max((high - low) * 0.2, 1)
   return [Math.max(0, Math.floor(low - room)), Math.ceil(high + room)]
 }

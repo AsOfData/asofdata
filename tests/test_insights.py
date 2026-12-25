@@ -2,7 +2,9 @@
 
 import csv
 import json
+from dataclasses import replace
 from datetime import datetime
+from decimal import Decimal
 
 import pytest
 
@@ -332,6 +334,38 @@ def test_feeds_in_one_archive_do_not_mix(root, monkeypatch):
     assert (big_air["name"], big_air["value"], big_air["share"]) == ("Big Air Limited", 9000, 0.9)
     assert company(Archive(root).overview(at(23)), "MARUTI")["value"] == 212
     assert [len(Archive(root, feed).runs()) for feed in (FLIGHTS, FEEDS["vahan"])] == [1, 2]
+
+
+def test_a_feed_can_hold_decimals(root, monkeypatch):
+    sales = replace(FLIGHTS, decimals=True)
+    tenth, fifth = Decimal("0.1"), Decimal("0.2")
+    save_flights(monkeypatch, root, at(15), {"BIG AIR": [tenth] * 11, "SMALL AIR": [fifth] * 11}, sales)
+    archive = Archive(root, sales)
+    view = archive.overview(at(23))
+    assert (company(view, "MARUTI")["value"], view["total"]) == (0.1, 0.3)
+    assert archive.company("MARUTI", at(23))["months"][-1]["makers"][0]["value"] == 0.1
+    assert archive.revisions("MARUTI", "2026-11", at(23))[0]["value"] == 0.1
+    assert ",2026-11,0.1," in archive.export(at(23))
+    assert archive.export(at(23)).startswith("nse_symbol,company,isin,nse_sector,month,passengers,")
+    json.dumps(view)
+
+
+def test_whole_numbers_in_a_decimal_feed_look_whole(root, monkeypatch):
+    sales = replace(FLIGHTS, decimals=True)
+    save_flights(monkeypatch, root, at(15), {"BIG AIR": [7] * 11}, sales)
+    assert ",2026-11,7," in Archive(root, sales).export(at(23))
+
+
+@pytest.mark.parametrize(("frequency", "word"), [("D", "daily"), ("Q", "quarterly")])
+def test_days_and_quarters_are_never_shown_as_months(root, monkeypatch, frequency, word):
+    """A month would silently show one of its days, or a quarter as its first month."""
+    other = replace(FLIGHTS, frequency=frequency)
+    save_flights(monkeypatch, root, at(15), {"BIG AIR": [5]}, other)
+    archive = Archive(root, other)
+    for question in (archive.overview, archive.export, lambda when: archive.revisions("MARUTI", "2026-01", when)):
+        with pytest.raises(ArchiveError, match=f"holds {word} numbers, which the dashboard cannot show yet"):
+            question(at(23))
+    assert archive.runs()[0]["saved"] == 1
 
 
 def test_a_feed_only_has_its_own_breakdowns(root, monkeypatch):

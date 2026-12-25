@@ -15,6 +15,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -25,8 +26,10 @@ import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import CloudCopy
-from openbb_vahan.feed import Feed
+from openbb_vahan.feed import FREQUENCIES, Feed
 from openbb_vahan.vahan_feed import VAHAN
+
+Number = int | float
 
 RUN_GAP = timedelta(minutes=30)  # attempts closer together than this belong to one run
 TABLE_COLUMNS = ["entity", "period_start", "is_period_complete", "value"]
@@ -59,12 +62,23 @@ class _Counts:
     """The part of a table the dashboard needs. Months are written 2026-11."""
 
     complete: dict[str, bool] = field(default_factory=dict)
-    totals: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    totals: dict[str, Number] = field(default_factory=lambda: defaultdict(int))
     # Company symbol (or the name itself, for other breakdowns) -> month -> source name -> count
-    parts: dict[str, dict[str, dict[str, int]]] = field(default_factory=dict)
+    parts: dict[str, dict[str, dict[str, Number]]] = field(default_factory=dict)
 
 
-def _growth(now: int | None, before: int | None) -> float | None:
+def _plain(value: int | Decimal) -> Number:
+    """A number the page can read. The archive keeps the exact one."""
+    return int(value) if value == int(value) else float(value)
+
+
+def _add(values: Iterable[Number]) -> Number:
+    """A total, without the stray digits that adding floats leaves (0.1 + 0.2 is not quite 0.3)."""
+    total = sum(values)
+    return round(total, 10) if isinstance(total, float) else total
+
+
+def _growth(now: Number | None, before: Number | None) -> float | None:
     """Change as a fraction. Unknown, not zero, when either side is missing or there was nothing before."""
     return None if now is None or not before else now / before - 1
 
@@ -75,10 +89,10 @@ def _months_back(month: str, count: int) -> str:
     return f"{year}-{number + 1:02}"
 
 
-def _sum_or_none(values: list[int | None]) -> int | None:
+def _sum_or_none(values: list[Number | None]) -> Number | None:
     """A total with a missing part is unknown, not smaller."""
     known = [v for v in values if v is not None]
-    return sum(known) if len(known) == len(values) else None
+    return _add(known) if len(known) == len(values) else None
 
 
 class _Known:
@@ -100,17 +114,17 @@ class _Known:
     def _table(self, month: str) -> tuple[Snapshot, _Counts] | None:
         return self._tables.get(int(month[:4]))
 
-    def parts(self, name: str, month: str) -> dict[str, int]:
+    def parts(self, name: str, month: str) -> dict[str, Number]:
         table = self._table(month)
         return table[1].parts.get(name, {}).get(month, {}) if table else {}
 
-    def value(self, name: str, month: str | None) -> int | None:
+    def value(self, name: str, month: str | None) -> Number | None:
         parts = self.parts(name, month) if month else {}
-        return sum(parts.values()) if parts else None
+        return _add(parts.values()) if parts else None
 
-    def total(self, month: str) -> int:
+    def total(self, month: str) -> Number:
         table = self._table(month)
-        return table[1].totals[month] if table else 0
+        return _add([table[1].totals[month]]) if table else 0
 
     def share(self, name: str, month: str) -> float | None:
         value, total = self.value(name, month), self.total(month)
@@ -167,6 +181,9 @@ class Archive:
         ]
         if not found:
             raise LookupError(f"nothing had been collected for {dimension} by {as_of.astimezone(IST):%d %b %Y, %H:%M} IST")
+        if self._feed.frequency != "M":  # every view here is by month
+            raise ArchiveError(f"{self._feed.name} holds {FREQUENCIES[self._feed.frequency]} numbers, "
+                               "which the dashboard cannot show yet")
         return found
 
     def _table_name(self, snapshot: Snapshot) -> str:
@@ -188,6 +205,7 @@ class Archive:
             raise ArchiveError(f"{path.name} is damaged: {type(e).__name__}") from e
         if set(cells.pop("source_hash")) - {snapshot.sha256}:
             raise ArchiveError(f"{path.name} came from a different original file than its record says")
+        cells["value"] = [_plain(value) for value in cells["value"]]
         return cells
 
     def _counts(self, snapshot: Snapshot) -> _Counts:
@@ -257,7 +275,7 @@ class Archive:
         for snapshot in snapshots:
             counts = self._counts(snapshot)
             if parts := counts.parts.get(symbol, {}).get(month):
-                points.append({"value": sum(parts.values()), "complete": counts.complete[month],
+                points.append({"value": _add(parts.values()), "complete": counts.complete[month],
                                **snapshot.proof()})
         return points
 
@@ -355,7 +373,7 @@ class Archive:
         known = self._known(self._feed.main, as_of)
         out = io.StringIO()
         writer = csv.writer(out, lineterminator="\n")
-        writer.writerow(["nse_symbol", "company", "isin", "nse_sector", "month", "registrations",
+        writer.writerow(["nse_symbol", "company", "isin", "nse_sector", "month", self._feed.metric,
                          "month_complete", "known_at", "source_sha256"])
         for symbol in known.names:
             sector = sector_map()[symbol]
@@ -367,7 +385,7 @@ class Archive:
         return out.getvalue()
 
 
-def _maker(row: dict[str, str], name: str, value: int) -> dict[str, Any]:
+def _maker(row: dict[str, str], name: str, value: Number) -> dict[str, Any]:
     return {"maker": name, "value": value, "relation": row["relation"], "verified": row["verified"],
             "note": row["note"]}
 
@@ -392,7 +410,7 @@ def _summary(known: _Known, symbol: str) -> dict[str, Any]:
 
 
 def _sector(known: _Known, name: str, companies: list[dict[str, Any]]) -> dict[str, Any]:
-    def total(month: str | None) -> int | None:
+    def total(month: str | None) -> Number | None:
         return _sum_or_none([known.value(c["symbol"], month) for c in companies])
 
     value = total(known.month)

@@ -239,7 +239,9 @@ It only reads the archive and only answers on this PC. The page itself loads not
 2. Put its wording, unit and breakdowns in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`.
 3. Add it to `FEEDS` in `feeds.py`, and its companies to `sector_map.csv`.
 
-A feed must hold monthly amounts that add up, such as registrations or passengers. Prices, rates, and daily or quarterly feeds are not supported yet.
+The archive can hold whole numbers or decimals (`decimals=True`), by day, month or quarter (`frequency="D"`, `"M"` or `"Q"`). A number that would not be kept exactly is refused, and that table counts as failed.
+
+The dashboard shows only monthly amounts that add up, such as registrations or passengers. It lists a daily or quarterly feed but says it cannot show it yet. Prices and rates would be added up wrongly, so do not add them to the page yet.
 
 ## Run the first dashboard
 

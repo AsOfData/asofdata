@@ -50,7 +50,12 @@ class Feed:
     page: dict[str, Any]  # its wording and breakdowns, for the dashboard
     frequency: str = "M"  # a key of FREQUENCIES
     decimals: bool = False  # whether its numbers can have decimals; do not change it once a feed has data
+    time_limit: float = 30 * 60  # seconds for all its tables together, so a stuck source cannot hold up the next feed
+    attempts: int = 3  # tries at each table
+    wait: float = 30  # seconds between tries
 
     def __post_init__(self) -> None:
         if self.frequency not in FREQUENCIES:
             raise ValueError(f"{self.frequency!r} is not one of {', '.join(FREQUENCIES)}")
+        if self.time_limit <= 0 or self.attempts < 1 or self.wait < 0:
+            raise ValueError("time_limit must be above 0, attempts at least 1, and wait not below 0")

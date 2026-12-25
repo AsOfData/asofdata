@@ -19,6 +19,7 @@ import io
 import json
 import logging
 import sys
+import threading
 import time
 from collections.abc import Callable
 from datetime import date, datetime
@@ -33,7 +34,7 @@ from keyring.errors import KeyringError
 from openbb_vahan import notify
 from openbb_vahan.archive import save_raw, table_name, write_once
 from openbb_vahan.client import IST
-from openbb_vahan.feed import Count, Feed, Table
+from openbb_vahan.feed import Count, Feed, Keep, Table
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError, upload
 from openbb_vahan.record_index import update
@@ -123,7 +124,46 @@ def _to_parquet(rows: list[dict[str, Any]], decimals: bool) -> bytes:
     return out.getvalue()
 
 
-def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int) -> dict[str, Any]:
+def _fetch_until(feed: Feed, dimension: str, year: int, keep: Keep, until: float | None) -> list[Count]:
+    """Fetch a table, but stop waiting for it at a time on the monotonic clock.
+
+    Python cannot stop a call that hangs, so it is left behind in a thread that ends with the program.
+    A file it brings later is refused, because no record would lead to it.
+    """
+    if until is None:
+        return feed.fetch(dimension, year, keep)
+    outcome: dict[str, Any] = {}
+    given_up = threading.Event()
+    saving = threading.Lock()
+
+    def keep_in_time(content: bytes) -> None:
+        with saving:
+            if given_up.is_set():
+                raise TimeoutError("the file came after the time limit")
+            keep(content)
+
+    def work() -> None:
+        try:
+            outcome["counts"] = feed.fetch(dimension, year, keep_in_time)
+        except BaseException as e:  # raised again below, where the collector can see it
+            log.debug("%s: fetching %s %s failed", feed.name, dimension, year, exc_info=True)
+            outcome["error"] = e
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    worker.join(max(0, until - time.monotonic()))
+    with saving:  # a file that is being saved right now is finished first
+        if not outcome:
+            given_up.set()
+            raise TimeoutError(f"no answer within {feed.name}'s time limit")
+    if "error" in outcome:
+        raise outcome["error"]
+    counts: list[Count] = outcome["counts"]
+    return counts
+
+
+def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
+             until: float | None = None) -> dict[str, Any]:
     """Try one table once. Save what arrived and a record of how it went."""
     arrived: dict[str, Any] = {}
     disk_problems: list[Exception] = []
@@ -142,7 +182,7 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int) ->
     error = None
     asked = datetime.now(IST)
     try:
-        counts = feed.fetch(dimension, year, keep)
+        counts = _fetch_until(feed, dimension, year, keep, until)
         if disk_problems:
             raise disk_problems[0]  # the feed must not hide it
         if not arrived:
@@ -177,15 +217,24 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int) ->
     return record
 
 
-def collect(root: Path, feed: Feed, tables: list[Table], attempts: int = 3, wait: float = 30,
-            sleep: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
-    """Save each table, trying again after a wait. Returns the last record for each one."""
+def collect(root: Path, feed: Feed, tables: list[Table], attempts: int | None = None,
+            wait: float | None = None, sleep: Callable[[float], None] = time.sleep,
+            until: float | None = None) -> list[dict[str, Any]]:
+    """Save each table, trying again after a wait. Returns the last record for each one.
+
+    attempts, wait: used in place of the feed's own.
+    until: when to give up, on the monotonic clock.
+    """
+    attempts = feed.attempts if attempts is None else attempts
+    wait = feed.wait if wait is None else wait
     results = []
     for dimension, year in tables:
         for attempt in range(1, attempts + 1):
-            record = _capture(root, feed, dimension, year, attempt)
+            record = _capture(root, feed, dimension, year, attempt, until)
             if record["error"] is None or attempt == attempts:
                 break
+            if until is not None and time.monotonic() + wait >= until:
+                break  # the next try would come too late
             sleep(wait)
         results.append(record)
     return results
@@ -223,7 +272,7 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
         emailed = False
         print(f"EMAIL NOT SENT: {type(e).__name__}: {e}", file=sys.stderr)
 
-    if failed:
+    if failed or stopped is not None:
         return 1
     if "upload_error" in outcome:
         return 3
@@ -235,10 +284,15 @@ def _run_feed(args: argparse.Namespace, feed: Feed) -> int:
     started = datetime.now(IST)
     tables: list[Table] = []
     results: list[dict[str, Any]] = []
+    until = time.monotonic() + feed.time_limit
     try:
         tables = feed.tables(started)
         for table in tables:
-            results += collect(args.data_dir, feed, [table], sleep=time.sleep)
+            if time.monotonic() >= until:
+                limit = feed.time_limit
+                shown = f"{limit / 60:g} minutes" if limit >= 60 else f"{limit:g} seconds"
+                return _finish(args, feed, started, tables, results, stopped=f"time limit of {shown} reached")
+            results += collect(args.data_dir, feed, [table], sleep=time.sleep, until=until)
     except Exception as e:
         _finish(args, feed, started, tables, results, stopped=f"{type(e).__name__}: {e}")
         raise

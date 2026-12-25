@@ -53,8 +53,9 @@ A read stops with a clear error, instead of returning partial data, if the page 
 | `raw/` | The exact Excel export, in a file named by its SHA-256. Saved before it is read, so a layout change does not lose the day |
 | `table/` | One Parquet file per saved table. Columns are listed below |
 | `captures/` | One JSON record per attempt, failures included |
+| `index.parquet` | A copy of every record in one file, so the dashboard opens fast. Made from `captures/` |
 
-- Files are only added. The code never changes or replaces one.
+- Files are only added. The code never changes or replaces one, except `index.parquet`, which is replaced as it grows. It is safe to delete: the dashboard then reads the records one by one, and the next run makes it again.
 - A failed table is tried three times, 30 seconds apart. The others still run, and the command exits with 1.
 - Every run ends with an email report. The [main README](../README.md#the-email-after-each-run) has the set-up.
 - Each Parquet file is a full copy of its table. To see the data as of a time, take the latest `snapshot_id` with `known_at` at or before that time, for each `dimension` and year. Do not pick the latest row per `entity`: that would bring back names Vahan has since removed.
@@ -64,7 +65,7 @@ A read stops with a clear error, instead of returning partial data, if the page 
 With `--hf-dataset OWNER/NAME`, each run then copies `raw/`, `table/` and `captures/` to that dataset, with the same paths:
 
 - It stops unless Hugging Face says the dataset is private.
-- It only adds files. If a path there has different content, it stops and sends nothing.
+- It only adds files, apart from replacing `index.parquet`. If a path there has different content, it stops and sends nothing.
 - All new files go in one commit. The commit is refused if the dataset changed after we compared, so nothing can be overwritten.
 - Each feed is sent by itself, so a damaged file in one does not hold back another.
 - It looks only at days that are not finished: new ones, and any an earlier run could not send. So a run stays quick however much has been collected, and uploading does not need finished days to stay on the PC. A dashboard opened with `--data-dir` still needs them.
@@ -78,7 +79,7 @@ With `--hf-dataset OWNER/NAME`, each run then copies `raw/`, `table/` and `captu
 With `--hf-dataset OWNER/NAME`, the dashboard shows the dataset instead of a folder on the PC:
 
 - It downloads a file the first time it is needed, checks it against Hugging Face's fingerprint, and keeps it in `.cache/asofdata` in your user folder. That is only a cache, so it is safe to delete.
-- It keeps every record there, but only the tables you have looked at. A new day costs one short list and that day's records, however many days came before. The first start on a PC loads every record, so it takes longer as the archive grows. If interrupted, it carries on where it stopped.
+- It keeps every record there, but only the tables you have looked at. A new day costs one short list and that day's records, however many days came before. The first start on a PC takes every record from the dataset's `index.parquet`, one download however many days there are. A day in the index is used only if it reproduces the id Hugging Face itself gives that day's folder, so a wrong index cannot change what you see. Any other day is loaded record by record. If interrupted, that carries on where it stopped.
 - It looks for new collections at most once a minute.
 - If Hugging Face cannot be read, it says so instead of showing old numbers. If an earlier record was changed or deleted there, it says that too.
 - **Verify** downloads the original file again each time.

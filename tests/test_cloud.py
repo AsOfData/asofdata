@@ -18,6 +18,7 @@ from openbb_vahan.archive import ArchiveError
 from openbb_vahan.cloud import CloudCopy
 from openbb_vahan.dashboard import create_app, main
 from openbb_vahan.insights import Archive
+from openbb_vahan.record_index import update
 
 DATASET = "someone/archive"
 MARUTI = "MARUTI SUZUKI INDIA LTD"
@@ -44,8 +45,8 @@ def clock(monkeypatch):
     return now
 
 
-@pytest.fixture
-def collect(tmp_path, monkeypatch, hub):
+@pytest.fixture(params=["record by record", "with the index"])
+def collect(tmp_path, monkeypatch, hub, request):
     """Collect one day on "this PC" with the real collector, then send it with the real uploader."""
     pc = tmp_path / "pc"
 
@@ -56,6 +57,8 @@ def collect(tmp_path, monkeypatch, hub):
             ("fuel", when.year): {"PETROL": [100] * 10 + [november, when.day]},
             ("norms", when.year): "page changed",
         })
+        if request.param == "with the index":
+            update(pc)
         hf_upload.upload(pc, DATASET, "vahan")
         return pc
 
@@ -130,6 +133,7 @@ def test_files_are_downloaded_once_even_after_a_restart(collect, copy, hub):
     assert hub.lists == ["captures/2026-12-13"]
 
 
+@pytest.mark.parametrize("collect", ["record by record"], indirect=True)
 def test_interrupted_first_load_carries_on_where_it_stopped(collect, copy, hub):
     collect(at(13), 200)
     collect(at(14), 210)
@@ -188,7 +192,8 @@ def test_verify_says_when_the_original_is_not_there(collect, copy, hub, clock):
     assert (result["computed"], result["matches"]) == (None, False)
 
 
-@pytest.mark.parametrize("target", ["captures/", "table/"])
+@pytest.mark.parametrize(("collect", "target"), [("record by record", "captures/"), ("record by record", "table/"),
+                                                 ("with the index", "table/")], indirect=["collect"])
 def test_download_that_did_not_arrive_intact_is_not_used(collect, copy, hub, target):
     collect(at(13), 200)
     hub.served = lambda path, content: content[:-1] if path.startswith(target) else content
@@ -285,7 +290,7 @@ def test_command_reads_from_hugging_face(collect, monkeypatch, tmp_path):
     [(app, host)] = apps
     assert host == "127.0.0.1"
     assert TestClient(app, base_url=START).get("/api/runs").json()[0]["saved"] == 3
-    assert (tmp_path / "home" / ".cache" / "asofdata" / "someone--archive" / "captures").is_dir()
+    assert (tmp_path / "home" / ".cache" / "asofdata" / "someone--archive").is_dir()
 
 
 def test_command_explains_when_hugging_face_cannot_be_read(hub, monkeypatch, tmp_path, capsys):

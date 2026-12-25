@@ -23,6 +23,21 @@ def describe(path, content):
                     lfs=large if len(content) >= LARGE else None)
 
 
+def tree_id(inside):
+    """The id Git gives a folder, from {path inside it: content}."""
+    folders, entries = {}, []
+    for path, content in inside.items():
+        head, *rest = path.split("/", 1)
+        if rest:
+            folders.setdefault(head, {})[rest[0]] = content
+        else:
+            entries.append((head, b"100644", describe(path, content).blob_id))
+    entries += [(f"{name}/", b"40000", tree_id(files)) for name, files in folders.items()]
+    body = b"".join(mode + b" " + name.rstrip("/").encode() + b"\0" + bytes.fromhex(blob_id)
+                    for name, mode, blob_id in sorted(entries))
+    return hashlib.sha1(b"tree %d\0" % len(body) + body).hexdigest()
+
+
 class FakeHub:
     def __init__(self):
         self.versions = [{".gitattributes": b"* text"}]
@@ -62,13 +77,13 @@ class FakeHub:
         for path, content in sorted(inside.items()):
             head, *rest = path.removeprefix(start).split("/")
             if rest and not recursive:
-                folders.setdefault(start + head, []).append(describe(path, content).blob_id)
+                folders.setdefault(start + head, {})["/".join(rest)] = content
             else:
                 self.lists.append(path)
                 yield describe(path, content)
-        for path, ids in folders.items():
+        for path, held in folders.items():
             self.lists.append(path)
-            yield RepoFolder(path=path, oid=hashlib.sha1("".join(ids).encode()).hexdigest())
+            yield RepoFolder(path=path, oid=tree_id(held))
 
     def get_paths_info(self, repo_id, paths, *, repo_type, revision):
         files = self.at(revision)

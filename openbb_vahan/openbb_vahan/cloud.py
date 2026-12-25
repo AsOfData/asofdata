@@ -2,7 +2,12 @@
 
 A file is downloaded the first time it is needed, checked, and kept in a folder laid out like the
 archive. Archive files never change, so none is needed twice. The folder is only a cache: it is
-safe to delete. Uses the login saved by "hf auth login"; no token is handled here.
+safe to delete.
+
+Records come from the dataset's index file where it can be proved right, so a first start takes one
+download, not thousands. Any day it does not cover is read record by record.
+
+Uses the login saved by "hf auth login"; no token is handled here.
 """
 
 from __future__ import annotations
@@ -26,6 +31,7 @@ from huggingface_hub.hf_api import RepoFile, RepoFolder
 
 from openbb_vahan.archive import ArchiveError, write_once
 from openbb_vahan.hf_upload import _describe, _is_refused
+from openbb_vahan.record_index import INDEX, by_day, folder_id, load, parse, store
 
 DAYS = ".days.json"  # each day folder we hold in full, and its id on Hugging Face
 LOOK_AGAIN_SECONDS = 60  # how soon a new collection shows up
@@ -76,6 +82,7 @@ class CloudCopy:
         self.dataset = dataset
         self.folder = folder
         self.lock = threading.RLock()
+        self.records: dict[str, str] = {}  # those that came from the index; the others are files in the folder
         self._version: str | None = None
         self._looked_at: float | None = None
 
@@ -107,11 +114,11 @@ class CloudCopy:
             raise ArchiveError(f"{name} points outside the archive")
         return self.folder / name
 
-    def _find(self, names: list[str]) -> list[RepoFile]:
+    def _find(self, names: list[str], version: str | None = None) -> list[RepoFile]:
         found: list[RepoFile | RepoFolder] = []
         for start in range(0, len(names), BATCH):
             found += HfApi(token=True).get_paths_info(
-                self.dataset, names[start:start + BATCH], repo_type="dataset", revision=self._version)
+                self.dataset, names[start:start + BATCH], repo_type="dataset", revision=version or self._version)
         return [item for item in found if isinstance(item, RepoFile)]
 
     def _list(self, folder: str, version: str) -> list[RepoFile | RepoFolder]:
@@ -140,19 +147,75 @@ class CloudCopy:
             raise ArchiveError(f"no archive in {self.dataset}; run the collector with --hf-dataset first") from e
         days = {Path(item.path).name: item.tree_id for item in folders if isinstance(item, RepoFolder)}
         held = self._load_days()
+        if self._version is None:
+            held = self._load_cached_records(held)
         self._refuse_changed(sorted(held.keys() - days.keys()))
-        for day, tree_id in days.items():
-            if held.get(day) != tree_id:
-                self._load_day(day, version)
-                held[day] = tree_id
-                self._save_days(held)
+        changed = {day: tree_id for day, tree_id in days.items() if held.get(day) != tree_id}
+        if not changed:
+            return
+        indexed = self._load_indexed_days(changed, version)
+        if indexed:
+            held |= {day: changed.pop(day) for day in indexed}
+            self._save_days(held)
+        for day, tree_id in changed.items():
+            self._load_day(day, version)
+            held[day] = tree_id
+            self._save_days(held)
+
+    def _load_cached_records(self, held: dict[str, str]) -> dict[str, str]:
+        """Take the records from the cached index. Returns the days we really hold, each in full."""
+        cached = by_day(load(self.folder / INDEX))
+        good = {}
+        for day, tree_id in held.items():
+            texts = cached.get(day, {})
+            known = self._on_disk(day)
+            if texts:
+                together = texts | {name: content.decode(errors="replace") for name, content in known.items()}
+                if folder_id(together, tree_id) != tree_id:
+                    continue
+                self.records |= texts
+            if texts or known:
+                good[day] = tree_id
+        return good
+
+    def _load_indexed_days(self, days: dict[str, str], version: str) -> list[str]:
+        """Take from the dataset's index each day it has exactly right, by Hugging Face's own id of the folder."""
+        index = by_day(self._download_index(version))
+        proved = {day: index[day] for day, tree_id in days.items()
+                  if day in index and folder_id(index[day], tree_id) == tree_id}
+        records = dict(self.records)
+        for day, texts in proved.items():
+            self._refuse_changed(sorted(name for name, content in self._known(day).items()
+                                        if name not in texts or texts[name].encode() != content))
+            records |= texts
+        if proved:
+            store(self.folder, records)
+            self.records = records
+        return list(proved)
+
+    def _download_index(self, version: str) -> dict[str, str]:
+        """The dataset's index, or nothing if it has none or it is damaged. It only saves time."""
+        for file in self._find([INDEX], version):
+            content = self._download(INDEX, version)
+            if _is_intact(content, file):
+                return parse(content)
+        return {}
+
+    def _on_disk(self, day: str) -> dict[str, bytes]:
+        return {f"captures/{day}/{path.name}": path.read_bytes()
+                for path in (self.folder / "captures" / day).glob("*.json")}
+
+    def _known(self, day: str) -> dict[str, bytes]:
+        """Every record of a day that we hold, wherever it came from."""
+        start = f"captures/{day}/"
+        return self._on_disk(day) | {name: text.encode() for name, text in self.records.items() if name.startswith(start)}
 
     def _load_day(self, day: str, version: str) -> None:
         files = {f.path: f for f in self._list(f"captures/{day}", version) if isinstance(f, RepoFile)}
-        here = {f"captures/{day}/{path.name}" for path in (self.folder / "captures" / day).glob("*.json")}
+        known = self._known(day)
         self._refuse_changed(sorted(
-            name for name in here if name not in files or not _is_intact(self._path(name).read_bytes(), files[name])))
-        self._save([file for name, file in files.items() if name not in here], version)
+            name for name, content in known.items() if name not in files or not _is_intact(content, files[name])))
+        self._save([file for name, file in files.items() if name not in known], version)
 
     def _refuse_changed(self, names: list[str]) -> None:
         if names:
@@ -166,6 +229,7 @@ class CloudCopy:
             return {}  # missing or damaged: every day is listed again
 
     def _save_days(self, days: dict[str, str]) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
         handle, temp_name = tempfile.mkstemp(dir=self.folder, prefix=".tmp-")
         with os.fdopen(handle, "w", encoding="utf-8") as f:
             json.dump(days, f)

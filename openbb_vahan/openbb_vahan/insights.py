@@ -12,7 +12,7 @@ import io
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -27,6 +27,7 @@ from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import CloudCopy
 from openbb_vahan.feed import FREQUENCIES, Feed
+from openbb_vahan.record_index import INDEX, load, record_names
 from openbb_vahan.vahan_feed import VAHAN
 
 Number = int | float
@@ -148,28 +149,39 @@ class Archive:
         self._root = root
         self._feed = feed
         self._cloud = cloud
-        self._record_cache: dict[Path, dict[str, Any]] = {}
+        self._record_cache: dict[str, dict[str, Any]] = {}
         self._count_cache: dict[str, _Counts] = {}
         if cloud:
             cloud.refresh()
-        if not (root / "captures").is_dir():
+        elif not (root / "captures").is_dir():
             raise ArchiveError(f"no archive in {root}; run the collector first")
 
     def _records(self) -> list[dict[str, Any]]:
         """Every attempt, oldest first. A record never changes, so each is read once."""
         if self._cloud:
             self._cloud.refresh()
-        for path in self._root.glob(f"captures/*/{self._feed.id}-*.json"):
-            if path not in self._record_cache:
-                try:
-                    record = json.loads(path.read_text(encoding="utf-8"))
-                    record["source"]  # every record names its feed
-                    record["known_at"] = datetime.fromisoformat(record["known_at"])
-                except (ValueError, KeyError, TypeError) as e:
-                    raise ArchiveError(f"{path.name} is damaged: {type(e).__name__}") from e
-                self._record_cache[path] = record
+        for name, text in self._new_records():
+            try:
+                record = json.loads(text)
+                record["source"]  # every record names its feed
+                record["known_at"] = datetime.fromisoformat(record["known_at"])
+            except (ValueError, KeyError, TypeError) as e:
+                raise ArchiveError(f"{Path(name).name} is damaged: {type(e).__name__}") from e
+            self._record_cache[name] = record
         mine = [r for r in self._record_cache.values() if r["source"] == self._feed.id]
         return sorted(mine, key=lambda r: (r["known_at"], r["snapshot_id"]))
+
+    def _new_records(self) -> Iterator[tuple[str, bytes | str]]:
+        """This feed's records that were not read yet: from the index if it has them, else one by one."""
+        indexed = self._cloud.records if self._cloud else None
+        names = record_names(self._root, self._feed.id)
+        if indexed:
+            names += [name for name in indexed if name.split("/")[-1].startswith(f"{self._feed.id}-")]
+        new = [name for name in names if name not in self._record_cache]
+        if new and indexed is None:
+            indexed = load(self._root / INDEX)
+        for name in new:
+            yield name, indexed[name] if indexed and name in indexed else (self._root / name).read_bytes()
 
     def _snapshots(self, dimension: str, as_of: datetime) -> list[Snapshot]:
         if as_of.tzinfo is None:

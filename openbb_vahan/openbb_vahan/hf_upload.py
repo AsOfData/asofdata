@@ -1,6 +1,7 @@
 """Copy the archive to a private Hugging Face dataset, and check that it arrived intact.
 
-Files are only added. A run looks only at days that are not finished, so it stays as quick
+Files are only added, except the index, which is replaced as it grows. A run looks only at
+days that are not finished, so it stays as quick
 however much has been collected, and finished days are not needed on this PC. Every version of
 a dataset has its own id: if the id is still the one we last confirmed, nothing in it changed.
 Uses the login saved by "hf auth login"; no token is handled here.
@@ -23,6 +24,7 @@ from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError, Revi
 from huggingface_hub.hf_api import RepoFile
 
 from openbb_vahan.archive import raw_name, table_name
+from openbb_vahan.record_index import INDEX, load, store
 
 FOLDERS = ("raw/", "table/", "captures/")
 NOTE = ".uploaded.json"  # what is confirmed on Hugging Face; kept in the data folder, never uploaded
@@ -152,6 +154,24 @@ def _check_earlier_files(api: HfApi, dataset: str, confirmed: str, now: str) -> 
         raise UploadError(f"changed or deleted on Hugging Face by someone else: {_listed(lost)}")
 
 
+def _index_to_send(api: HfApi, root: Path, dataset: str, version: str) -> Fingerprint | None:
+    """The index on this PC, if the dataset needs it. First adds any records that only the one there has."""
+    if not (root / INDEX).is_file():
+        return None
+    there = _look_up(api, dataset, version, [INDEX]).get(INDEX)
+    if there is None:
+        return _read(root, INDEX)
+    if _is_same(_read(root, INDEX), there):
+        return None
+    with tempfile.TemporaryDirectory(prefix="asofdata-") as temp:
+        theirs = load(Path(api.hf_hub_download(dataset, INDEX, repo_type="dataset", revision=version, local_dir=temp)))
+    ours = load(root / INDEX)
+    if theirs.keys() - ours.keys():
+        ours = theirs | ours
+        store(root, ours)
+    return None if ours == theirs else _read(root, INDEX)
+
+
 def _upload_once(api: HfApi, root: Path, dataset: str, source: str) -> str:
     info = api.dataset_info(dataset, timeout=TIMEOUT_SECONDS)
     if info.private is not True or info.sha is None:
@@ -176,17 +196,21 @@ def _upload_once(api: HfApi, root: Path, dataset: str, source: str) -> str:
 
     version = info.sha
     new = [name for name in files if name not in remote]
-    if new:
+    index = _index_to_send(api, root, dataset, info.sha)
+    sending = new if index is None else [*new, INDEX]
+    if index is not None:
+        files[INDEX] = index
+    if sending:
         version = api.create_commit(
             repo_id=dataset,
             repo_type="dataset",
-            operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=root / name) for name in new],
+            operations=[CommitOperationAdd(path_in_repo=name, path_or_fileobj=root / name) for name in sending],
             commit_message=f"Add {len(new)} archive files",
             # Refused if anything changed since we compared, so nothing can be overwritten.
             parent_commit=info.sha,
         ).oid
-        remote = _look_up(api, dataset, version, new)
-        bad = [name for name in new if name not in remote or not _is_same(files[name], remote[name])]
+        remote = _look_up(api, dataset, version, sending)
+        bad = [name for name in sending if name not in remote or not _is_same(files[name], remote[name])]
         if bad:
             raise UploadError(f"missing or different on Hugging Face after the upload: {_listed(bad)}")
     _save_note(root, Confirmed(dataset, version, done.days | days))

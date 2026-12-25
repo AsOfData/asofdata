@@ -138,7 +138,7 @@ It collects every feed in `feeds.py`; for now that is Vahan. Vahan overwrites ol
 
 If you set up `.venv` before the collector was added, repeat the `uv pip install` line above first: it needs `pyarrow`, `keyring` and `huggingface_hub`.
 
-Each feed runs from start to finish by itself: collect, upload, email. If one fails or crashes, the others still run. To run only one, add `--feed vahan`.
+Each feed runs from start to finish by itself: collect, upload, email. If one fails, crashes or hangs, the others still run: a feed that is not done within its time limit (30 minutes unless it sets its own) is stopped, and its email says which tables were left out. To run only one, add `--feed vahan`.
 
 Use a data folder outside this repo, on a disk that is backed up. What it saves is described in [openbb_vahan/README.md](openbb_vahan/README.md#daily-collector).
 
@@ -235,7 +235,7 @@ It only reads the archive and only answers on this PC. The page itself loads not
 
 **Adding a feed.** The collector and the page have nothing about Vahan in their code. To add another feed:
 
-1. Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. The shared collector does the rest: retries, fingerprints, times, unfinished periods, records, upload and email.
+1. Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. It can also set its own `time_limit`, `attempts` and `wait` in seconds; keep all the limits together under 100 minutes, because Windows stops the evening's task after two hours. The shared collector does the rest: time limit, retries, fingerprints, times, unfinished periods, records, upload and email.
 2. Put its wording, unit and breakdowns in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`.
 3. Add it to `FEEDS` in `feeds.py`, and its companies to `sector_map.csv`.
 

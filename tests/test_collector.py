@@ -5,6 +5,7 @@ import io
 import json
 import smtplib
 import zipfile
+from dataclasses import replace
 from datetime import date, datetime
 
 import openpyxl
@@ -14,12 +15,14 @@ import requests
 from keyring.errors import KeyringError
 
 from conftest import EXPORT, EXPORT_ROWS, Reply
-from openbb_vahan import client, collector, notify
+from openbb_vahan import client, collector, notify, vahan_feed
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import DIMENSIONS, IST
-from openbb_vahan.collector import collect, daily_tables, main
+from openbb_vahan.collector import collect, main
+from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError
 from openbb_vahan.notify import EmailNotSet
+from openbb_vahan.vahan_feed import VAHAN, daily_tables
 
 NOW = datetime(2026, 12, 13, 16, 22, 5, 123456, tzinfo=IST)
 MAKER = [("maker", 2026)]
@@ -87,6 +90,11 @@ def any_table(site, monkeypatch):
     return site
 
 
+def only_tables(monkeypatch, tables):
+    """Make a full run collect just these."""
+    monkeypatch.setitem(FEEDS, "vahan", replace(VAHAN, tables=lambda today: tables))
+
+
 def table_rows(root):
     return [r for p in sorted(root.glob("table/**/*.parquet")) for r in pq.ParquetFile(p).read().to_pylist()]
 
@@ -100,17 +108,17 @@ def raw_files(root):
 
 
 def test_exact_export_is_kept(site, tmp_path):
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     assert [p.read_bytes() for p in raw_files(tmp_path)] == [EXPORT.read_bytes()]
 
 
 def test_every_count_becomes_a_row(site, tmp_path):
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     assert len(table_rows(tmp_path)) == EXPORT_ROWS * 12
 
 
 def test_row_says_what_was_known_when_and_from_which_file(site, tmp_path):
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     [row] = [r for r in table_rows(tmp_path)
              if r["entity"] == "MARUTI SUZUKI INDIA LTD" and r["period_start"] == date(2026, 11, 1)]
     assert row == {
@@ -135,7 +143,7 @@ def test_row_says_what_was_known_when_and_from_which_file(site, tmp_path):
 def test_months_that_have_not_started_are_left_out(site, tmp_path, clock):
     """The export shows them as 0, which is not a count anyone reported."""
     clock.now_is = datetime(2026, 10, 15, 9, 0, tzinfo=IST)
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     assert max(r["period_start"] for r in table_rows(tmp_path)) == date(2026, 10, 1)
 
 
@@ -143,7 +151,7 @@ def test_months_that_have_not_started_are_left_out(site, tmp_path, clock):
     ("year", "month", "last_day"), [(2026, 2, 28), (2024, 2, 29), (2026, 4, 30), (2025, 12, 31)]
 )
 def test_period_end_is_the_last_day_of_the_month(any_table, tmp_path, year, month, last_day):
-    collect(tmp_path, [("maker", year)])
+    collect(tmp_path, VAHAN, [("maker", year)])
     ends = {r["period_end"] for r in table_rows(tmp_path) if r["period_start"] == date(year, month, 1)}
     assert ends == {date(year, month, last_day)}
 
@@ -157,7 +165,7 @@ def test_period_end_is_the_last_day_of_the_month(any_table, tmp_path, year, mont
 )
 def test_month_is_complete_only_once_its_last_day_is_over(any_table, tmp_path, clock, now, complete):
     clock.now_is = now
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     flags = {r["is_period_complete"] for r in table_rows(tmp_path) if r["period_start"] == date(2026, 11, 1)}
     assert flags == {complete}
 
@@ -174,13 +182,13 @@ def test_month_that_ended_during_the_download_is_not_called_complete(
         return plain_post(url, data, **kwargs)
 
     monkeypatch.setattr(any_table, "post", slow_post)
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     [flag] = {r["is_period_complete"] for r in table_rows(tmp_path) if r["period_start"] == date(2026, 11, 1)}
     assert flag is False
 
 
 def test_snapshot_id_leads_to_the_table_and_its_record(site, tmp_path):
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     assert [p.stem for p in tmp_path.glob("table/**/*.parquet")] == [SNAPSHOT]
     assert [p.stem for p in tmp_path.glob("captures/*/*.json")] == [SNAPSHOT]
 
@@ -195,12 +203,12 @@ def test_known_at_is_when_the_file_arrived_not_when_we_asked(site, tmp_path, clo
         return plain_post(url, data, **kwargs)
 
     monkeypatch.setattr(site, "post", slow_post)
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     assert {r["known_at"] for r in table_rows(tmp_path)} == {arrived}
 
 
 def test_good_read_is_recorded(site, tmp_path):
-    result = collect(tmp_path, MAKER)
+    result = collect(tmp_path, VAHAN, MAKER)
     assert records(tmp_path) == result == [{
         "snapshot_id": SNAPSHOT,
         "schema_version": 1,
@@ -217,10 +225,10 @@ def test_good_read_is_recorded(site, tmp_path):
 
 
 def test_second_run_adds_and_changes_nothing(site, tmp_path, clock):
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     clock.now_is = datetime(2026, 12, 14, 9, 0, tzinfo=IST)
-    collect(tmp_path, MAKER)
+    collect(tmp_path, VAHAN, MAKER)
     assert {p: p.read_bytes() for p in before} == before
     assert len(records(tmp_path)) == 2
     assert len({r["known_at"] for r in table_rows(tmp_path)}) == 2
@@ -228,7 +236,7 @@ def test_second_run_adds_and_changes_nothing(site, tmp_path, clock):
 
 def test_unreadable_export_is_kept_but_makes_no_rows(site, tmp_path):
     site.export = b"<html>new layout</html>"
-    [result] = collect(tmp_path, MAKER, attempts=1)
+    [result] = collect(tmp_path, VAHAN, MAKER, attempts=1)
     assert "did not return an Excel file" in result["error"]
     assert result["sha256"] == hashlib.sha256(site.export).hexdigest()
     assert [p.read_bytes() for p in raw_files(tmp_path)] == [site.export]
@@ -242,13 +250,13 @@ def test_excel_file_without_a_workbook_does_not_stop_the_next(site, tmp_path):
         z.writestr("[Content_Types].xml",
                    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
     site.export = out.getvalue()
-    results = collect(tmp_path, [("fuel", 2026), ("maker", 2026)], attempts=1)
+    results = collect(tmp_path, VAHAN, [("fuel", 2026), ("maker", 2026)], attempts=1)
     assert ["export is damaged or incomplete" in r["error"] for r in results] == [True, True]
     assert len(records(tmp_path)) == 2
 
 
 def test_table_for_the_wrong_year_makes_no_rows(site, tmp_path):
-    [result] = collect(tmp_path, [("maker", 2025)], attempts=1)
+    [result] = collect(tmp_path, VAHAN, [("maker", 2025)], attempts=1)
     assert "asked for 'Maker Month Wise Data For All State (2025)'" in result["error"]
     assert table_rows(tmp_path) == []
 
@@ -274,7 +282,7 @@ def test_dropped_connection_is_tried_again_after_a_wait(site, tmp_path, monkeypa
         waits.append(seconds)
         clock.now_is = datetime(2026, 12, 13, 16, 23, tzinfo=IST)
 
-    [result] = collect(tmp_path, MAKER, wait=30, sleep=sleep)
+    [result] = collect(tmp_path, VAHAN, MAKER, wait=30, sleep=sleep)
     assert result["error"] is None
     assert waits == [30]
     assert [r["error"] for r in records(tmp_path)] == ["ConnectionError: connection dropped", None]
@@ -283,7 +291,7 @@ def test_dropped_connection_is_tried_again_after_a_wait(site, tmp_path, monkeypa
 def test_gives_up_after_the_last_attempt_without_waiting(site, tmp_path, monkeypatch):
     calls = drop_connection(site, monkeypatch, times=99)
     waits = []
-    [result] = collect(tmp_path, MAKER, attempts=3, sleep=waits.append)
+    [result] = collect(tmp_path, VAHAN, MAKER, attempts=3, sleep=waits.append)
     assert result["error"] == "ConnectionError: connection dropped"
     assert len(calls) == 3
     assert len(waits) == 2
@@ -291,20 +299,20 @@ def test_gives_up_after_the_last_attempt_without_waiting(site, tmp_path, monkeyp
 
 
 def test_one_bad_table_does_not_stop_the_next(site, tmp_path):
-    results = collect(tmp_path, [("fuel", 2026), ("maker", 2026)], attempts=1)
+    results = collect(tmp_path, VAHAN, [("fuel", 2026), ("maker", 2026)], attempts=1)
     assert [r["error"] is None for r in results] == [False, True]
 
 
 def test_unexpected_error_does_not_stop_the_next(site, tmp_path, monkeypatch):
-    real = collector.fetch_month_wise
+    real = vahan_feed.fetch_month_wise
 
     def fetch(dimension, *args, **kwargs):
         if dimension == "fuel":
             raise KeyError("surprise")
         return real(dimension, *args, **kwargs)
 
-    monkeypatch.setattr(collector, "fetch_month_wise", fetch)
-    results = collect(tmp_path, [("fuel", 2026), ("maker", 2026)], attempts=1)
+    monkeypatch.setattr(vahan_feed, "fetch_month_wise", fetch)
+    results = collect(tmp_path, VAHAN, [("fuel", 2026), ("maker", 2026)], attempts=1)
     assert [r["error"] for r in results] == ["KeyError: 'surprise'", None]
 
 
@@ -316,7 +324,7 @@ def test_storage_problem_stops_the_run(site, tmp_path, monkeypatch, problem):
 
     monkeypatch.setattr(collector, "save_raw", broken)
     with pytest.raises(type(problem)):
-        collect(tmp_path, MAKER, sleep=lambda s: pytest.fail("tried again"))
+        collect(tmp_path, VAHAN, MAKER, sleep=lambda s: pytest.fail("tried again"))
 
 
 def test_daily_tables_are_every_breakdown_for_this_year_and_last():
@@ -331,7 +339,7 @@ def test_command_collects_every_table(any_table, tmp_path, capsys):
 
 
 def test_command_fails_when_a_table_fails(site, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(collector, "daily_tables", lambda today: [("fuel", 2026), ("maker", 2026)])
+    only_tables(monkeypatch, [("fuel", 2026), ("maker", 2026)])
     monkeypatch.setattr(collector.time, "sleep", lambda s: None)
     assert main(["--data-dir", str(tmp_path)]) == 1
     printed = capsys.readouterr()
@@ -372,7 +380,7 @@ def test_empty_table_is_believed_only_in_january_of_its_year(
 
     any_table.panel = "rowCount:0"
     monkeypatch.setattr(any_table, "post", empty_post)
-    [result] = collect(tmp_path, [("maker", year)], attempts=1)
+    [result] = collect(tmp_path, VAHAN, [("maker", year)], attempts=1)
     if believable:
         assert result["error"] is None
     else:
@@ -387,7 +395,7 @@ def test_good_run_is_reported_by_email(any_table, tmp_path, outbox):
 
 
 def test_run_with_failures_is_reported_by_email(site, tmp_path, monkeypatch, outbox):
-    monkeypatch.setattr(collector, "daily_tables", lambda today: [("fuel", 2026), ("maker", 2026)])
+    only_tables(monkeypatch, [("fuel", 2026), ("maker", 2026)])
     monkeypatch.setattr(collector.time, "sleep", lambda s: None)
     main(["--data-dir", str(tmp_path)])
     [mail] = outbox
@@ -444,7 +452,7 @@ def test_failed_table_outranks_a_failed_email(site, tmp_path, monkeypatch):
         raise OSError("no internet")
 
     monkeypatch.setattr(notify, "send", broken)
-    monkeypatch.setattr(collector, "daily_tables", lambda today: [("fuel", 2026)])
+    only_tables(monkeypatch, [("fuel", 2026)])
     monkeypatch.setattr(collector.time, "sleep", lambda s: None)
     assert main(["--data-dir", str(tmp_path)]) == 1
 
@@ -489,7 +497,7 @@ def test_failed_upload_outranks_a_failed_email(any_table, tmp_path, monkeypatch)
 
 def test_failed_table_outranks_a_failed_upload(site, tmp_path, monkeypatch):
     upload_fails(monkeypatch)
-    monkeypatch.setattr(collector, "daily_tables", lambda today: [("fuel", 2026)])
+    only_tables(monkeypatch, [("fuel", 2026)])
     monkeypatch.setattr(collector.time, "sleep", lambda s: None)
     assert main(["--data-dir", str(tmp_path), "--hf-dataset", "someone/archive"]) == 1
 

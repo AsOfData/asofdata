@@ -1,24 +1,30 @@
 """Write small archives with the real collector, from made-up tables."""
 
-import json
-from datetime import datetime
+from dataclasses import replace
+from datetime import date, datetime
 
-from openbb_vahan import collector
+from openbb_vahan import collector, vahan_feed
 from openbb_vahan.client import DIMENSIONS, IST, MONTHS, VahanError, VahanTable
-from openbb_vahan.feeds import Feed
+from openbb_vahan.feed import Count, Feed
+from openbb_vahan.vahan_feed import VAHAN
 
 
 def at(day, hour=20, month=12, year=2026):
     return datetime(year, month, day, hour, 0, tzinfo=IST)
 
 
-def save(monkeypatch, root, when, tables):
-    """Collect `tables` at `when`. Each is (dimension, year) -> {name: [Jan, Feb, ...]}, or an error text."""
-
+def _collect_at(patch, root, when, feed, tables):
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
             return when
+
+    patch.setattr(collector, "datetime", Clock)
+    return collector.collect(root, feed, tables, attempts=1)
+
+
+def save(monkeypatch, root, when, tables):
+    """Collect `tables` at `when`. Each is (dimension, year) -> {name: [Jan, Feb, ...]}, or an error text."""
 
     def fetch(dimension, year, on_export):
         table = tables[(dimension, year)]
@@ -31,13 +37,17 @@ def save(monkeypatch, root, when, tables):
         return VahanTable(dimension, year, "-1", "All", title, rows, when)
 
     with monkeypatch.context() as patch:
-        patch.setattr(collector, "datetime", Clock)
-        patch.setattr(collector, "fetch_month_wise", fetch)
-        return collector.collect(root, list(tables), attempts=1)
+        patch.setattr(vahan_feed, "fetch_month_wise", fetch)
+        return _collect_at(patch, root, when, VAHAN, list(tables))
+
+
+def _nothing_served(dimension, year, keep):
+    raise NotImplementedError("each test says what this feed serves")
 
 
 FLIGHTS = Feed(
-    id="flights", main="airline", tables=lambda now: [("airline", now.year)],
+    id="flights", name="Flights", url="https://flights.example", metric="passengers", unit="passengers",
+    main="airline", tables=lambda now: [("airline", now.year)], fetch=_nothing_served,
     links=lambda: {"BIG AIR": {"nse_symbol": "MARUTI", "listed_parent": "Big Air Limited", "relation": "self",
                                "verified": "yes", "note": ""}},
     page={"name": "Air passengers", "breakdowns": {}},
@@ -45,15 +55,12 @@ FLIGHTS = Feed(
 
 
 def save_flights(monkeypatch, root, when, values):
-    """Add one collection of a made-up second feed, in the same archive and the same layout."""
-    before = set(root.glob("captures/*/*.json"))
-    save(monkeypatch, root, when, {("maker", when.year): values})
-    for path in set(root.glob("captures/*/*.json")) - before:
-        record = json.loads(path.read_text(encoding="utf-8"))
-        old, new = record["snapshot_id"], record["snapshot_id"].replace("vahan", "flights").replace("maker", "airline")
-        path.unlink()
-        path.with_name(f"{new}.json").write_text(json.dumps({**record, "snapshot_id": new, "source": "flights", "dimension": "airline"}), encoding="utf-8")
-        table = next(root.glob(f"table/source=vahan/*/{old}.parquet"))
-        folder = root / "table" / "source=flights" / table.parent.name
-        folder.mkdir(parents=True, exist_ok=True)
-        table.rename(folder / f"{new}.parquet")
+    """Add one collection of a made-up second feed, in the same archive."""
+
+    def fetch(dimension, year, keep):
+        keep(repr((when, values)).encode())
+        return [Count(name, date(year, i + 1, 1), value)
+                for name, months in values.items() for i, value in enumerate(months)]
+
+    with monkeypatch.context() as patch:
+        _collect_at(patch, root, when, replace(FLIGHTS, fetch=fetch), FLIGHTS.tables(when))

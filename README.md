@@ -231,9 +231,9 @@ Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added
 
 It only reads the archive and only answers on this PC. The page itself loads nothing from the internet, and the server contacts only Hugging Face, and only with `--hf-dataset`. It has no login, so do not put it on a network.
 
-**Adding a feed.** The page has nothing about Vahan in its code. To add another feed:
+**Adding a feed.** The collector and the page have nothing about Vahan in their code. To add another feed:
 
-1. Save its tables in the archive under its own id, in the same layout.
+1. Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. The shared collector does the rest: retries, fingerprints, times, unfinished periods, records, upload and email.
 2. Put its wording, unit and breakdowns in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`.
 3. Add it to `FEEDS` in `feeds.py`, and its companies to `sector_map.csv`.
 

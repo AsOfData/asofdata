@@ -25,7 +25,8 @@ import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import CloudCopy
-from openbb_vahan.feeds import VAHAN, Feed
+from openbb_vahan.feed import Feed
+from openbb_vahan.vahan_feed import VAHAN
 
 RUN_GAP = timedelta(minutes=30)  # attempts closer together than this belong to one run
 TABLE_COLUMNS = ["entity", "period_start", "is_period_complete", "value"]

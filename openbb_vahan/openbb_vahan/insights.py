@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pyarrow as pa  # type: ignore[import-untyped]
+import pyarrow.compute as pc  # type: ignore[import-untyped]
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
 from openbb_vahan.archive import ArchiveError
@@ -206,35 +207,40 @@ class Archive:
         if self._cloud:
             self._cloud.fetch([self._table_name(s) for s in snapshots if s.id not in self._count_cache])
 
-    def _table_cells(self, snapshot: Snapshot) -> dict[str, list[Any]]:
+    def _table_cells(self, snapshot: Snapshot) -> pa.Table:
         """The columns we need from one table, once we know it came from the file its record names."""
         path = self._root / self._table_name(snapshot)
         if not path.is_file():
             raise ArchiveError(f"{path.name} is missing from the archive")
         try:
-            cells = pq.ParquetFile(path).read(columns=[*TABLE_COLUMNS, "source_hash"]).to_pydict()
+            cells = pq.ParquetFile(path).read(columns=[*TABLE_COLUMNS, "source_hash"])
         except (pa.ArrowException, OSError) as e:
             raise ArchiveError(f"{path.name} is damaged: {type(e).__name__}") from e
-        if set(cells.pop("source_hash")) - {snapshot.sha256}:
+        if set(pc.unique(cells["source_hash"]).to_pylist()) - {snapshot.sha256}:
             raise ArchiveError(f"{path.name} came from a different original file than its record says")
-        cells["value"] = [_plain(value) for value in cells["value"]]
         return cells
 
     def _counts(self, snapshot: Snapshot) -> _Counts:
-        """Add up one table. It never changes, so it is read once."""
+        """Add up one table. It never changes, so it is read once.
+
+        Arrow does the adding, because a table can have tens of thousands of rows.
+        """
         if snapshot.id in self._count_cache:
             return self._count_cache[snapshot.id]
         cells = self._table_cells(snapshot)
         companies = self._feed.links() if snapshot.dimension == self._feed.main else None
         counts = _Counts()
-        for name, start, complete, value in zip(*(cells[c] for c in TABLE_COLUMNS), strict=True):
-            month = f"{start:%Y-%m}"
-            counts.complete[month] = complete
-            counts.totals[month] += value
-            if companies is not None and name not in companies:
-                continue
+        months = cells.group_by("period_start").aggregate([("is_period_complete", "all"), ("value", "sum")])
+        for row in months.to_pylist():
+            month = f"{row['period_start']:%Y-%m}"
+            counts.complete[month] = row["is_period_complete_all"]
+            counts.totals[month] = _plain(row["value_sum"])
+        if companies is not None:
+            cells = cells.filter(pc.is_in(cells["entity"], value_set=pa.array(list(companies), pa.string())))
+        for row in cells.select(["entity", "period_start", "value"]).to_pylist():
+            name, month = row["entity"], f"{row['period_start']:%Y-%m}"
             key = companies[name]["nse_symbol"] if companies is not None else name
-            counts.parts.setdefault(key, {}).setdefault(month, {})[name] = value
+            counts.parts.setdefault(key, {}).setdefault(month, {})[name] = _plain(row["value"])
         self._count_cache[snapshot.id] = counts
         return counts
 

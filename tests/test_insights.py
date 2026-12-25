@@ -8,10 +8,10 @@ import pytest
 
 from archive_maker import FLIGHTS, at, save, save_flights
 from openbb_vahan.archive import ArchiveError
-from openbb_vahan.collector import daily_tables
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.insights import Archive, sector_map
 from openbb_vahan.models.registrations import maker_map
+from openbb_vahan.vahan_feed import daily_tables
 
 MARUTI = "MARUTI SUZUKI INDIA LTD"
 OLD_MARUTI = "MARUTI UDYOG LTD"

@@ -23,6 +23,7 @@ from huggingface_hub.utils import disable_progress_bars
 from openbb_vahan import collector
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import is_dataset_name
+from openbb_vahan.vahan_feed import VAHAN
 
 HOUR = 20  # 8 pm in India
 TASK = "AsOfData collector"
@@ -77,7 +78,7 @@ def _is_saved(root: Path, since: datetime, now: datetime) -> bool:
                     saved.add((record["dimension"], record["year"]))
             except (ValueError, TypeError, KeyError):
                 continue  # damaged, so it does not show that anything was saved
-    return saved.issuperset(collector.daily_tables(now))
+    return saved.issuperset(VAHAN.tables(now))
 
 
 def _run(root: Path, dataset: str | None) -> int:

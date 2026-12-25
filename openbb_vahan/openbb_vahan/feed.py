@@ -1,0 +1,47 @@
+"""What the collector and the dashboard need to know about a source of data."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+Table = tuple[str, int]  # a breakdown and a year, such as ("maker", 2026)
+Keep = Callable[[bytes], None]
+
+
+def load_page(feed_id: str) -> dict[str, Any]:
+    """A feed's wording for the dashboard, from feed_pages/<id>.json."""
+    path = Path(__file__).resolve().parent / "feed_pages" / f"{feed_id}.json"
+    page: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return page
+
+
+@dataclass(frozen=True)
+class Count:
+    """One number as the source gives it."""
+
+    name: str
+    period_start: date
+    value: int
+
+
+@dataclass(frozen=True)
+class Feed:
+    """One source of data: how to collect it, and how to show it."""
+
+    id: str  # the name it is archived under
+    name: str  # what people call it
+    url: str  # where the numbers come from
+    metric: str
+    unit: str
+    main: str  # the breakdown whose names are linked to listed companies
+    tables: Callable[[datetime], list[Table]]  # what a full run at that time collects
+    # Reads one table. It must give the exact original file to `keep` before reading it, and raise an
+    # error if anything about the table looks wrong. The collector does everything else.
+    fetch: Callable[[str, int, Keep], list[Count]]
+    links: Callable[[], dict[str, dict[str, str]]]  # name at the source -> the listed company behind it
+    page: dict[str, Any]  # its wording and breakdowns, for the dashboard

@@ -11,7 +11,7 @@ import pytest
 
 from openbb_vahan import collector, schedule
 from openbb_vahan.client import IST
-from openbb_vahan.collector import daily_tables
+from openbb_vahan.vahan_feed import daily_tables
 
 EIGHT = datetime(2026, 12, 24, 20, 0, tzinfo=IST)
 DATASET = "owner/name"

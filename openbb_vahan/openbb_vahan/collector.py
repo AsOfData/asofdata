@@ -1,7 +1,7 @@
-"""Daily collector: keep each day's Vahan tables, because the site overwrites old counts.
+"""Daily collector: keep each day's tables, because the sources overwrite old counts.
 
-For every table it saves, under the data folder:
-  raw/       the exact Excel export, named by its SHA-256
+It works for any feed in feeds.py. For every table it saves, under the data folder:
+  raw/       the exact original file, named by its SHA-256
   table/     the counts as Parquet rows, each with the time we knew it
   captures/  one JSON record per attempt, failures included
 
@@ -23,23 +23,15 @@ from typing import Any
 
 import pyarrow as pa  # type: ignore[import-untyped]
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
-import requests
 from keyring.errors import KeyringError
 
 from openbb_vahan import notify
-from openbb_vahan.archive import ArchiveError, save_raw, table_name, write_once
-from openbb_vahan.client import (
-    DIMENSIONS,
-    IST,
-    MONTHS,
-    REPORT_URL,
-    VahanError,
-    VahanTable,
-    fetch_month_wise,
-)
+from openbb_vahan.archive import save_raw, table_name, write_once
+from openbb_vahan.client import IST
+from openbb_vahan.feed import Count, Feed, Table
+from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError, upload
 
-SOURCE = "vahan"
 STATE = "ALL"
 SCHEMA_VERSION = 1  # raise this whenever the columns or their meaning change
 
@@ -62,55 +54,40 @@ SCHEMA = pa.schema([
 ])
 
 
-def daily_tables(today: datetime) -> list[tuple[str, int]]:
-    """Every breakdown for this year and last, whose months still rise as late entries arrive."""
-    return [(dimension, year) for year in (today.year, today.year - 1) for dimension in DIMENSIONS]
+def _month_end(start: date) -> date:
+    return start.replace(day=calendar.monthrange(start.year, start.month)[1])
 
 
-def _check_table(table: VahanTable) -> None:
-    """Stop if the site served some other table than the one we asked for, or an empty one."""
-    wanted = f"{DIMENSIONS[table.dimension]} Month Wise Data For All State ({table.year})"
-    if " ".join(table.title.split()) != wanted:
-        raise VahanError(f"asked for {wanted!r}, got {table.title!r}")
-    asked = table.fetched_at
-    if not table.rows and (table.year, 1) != (asked.year, asked.month):
-        raise VahanError("table is empty, which is normal only in January of its year")
-
-
-def _to_rows(table: VahanTable, known_at: datetime, source_hash: str,
-             snapshot_id: str) -> list[dict[str, Any]]:
-    """One row per count, leaving out months that had not started when we asked."""
-    asked = table.fetched_at
+def _to_rows(feed: Feed, counts: list[Count], asked: datetime, **same: Any) -> list[dict[str, Any]]:
+    """One row per count, leaving out periods that had not started when we asked. `same` is on every row."""
     rows = []
-    for cell in table.rows:
-        month = MONTHS.index(cell["month"]) + 1
-        if (table.year, month) > (asked.year, asked.month):
+    for count in counts:
+        if count.period_start.day != 1:
+            raise ValueError(f"{count.period_start} does not start a period")
+        if count.period_start > asked.date():
             continue
-        last_day = calendar.monthrange(table.year, month)[1]
+        end = _month_end(count.period_start)
         rows.append({
-            "source": SOURCE,
-            "metric": "registrations",
-            "dimension": table.dimension,
+            "source": feed.id,
+            "metric": feed.metric,
             "state": STATE,
-            "entity": cell["name"],
-            "period_start": date(table.year, month, 1),
-            "period_end": date(table.year, month, last_day),
+            "entity": count.name,
+            "period_start": count.period_start,
+            "period_end": end,
             "frequency": "M",
-            # Judged by when we asked: Vahan may have counted before a midnight that passed since.
-            "is_period_complete": (table.year, month) < (asked.year, asked.month),
-            "value": cell["value"],
-            "unit": "vehicles",
-            "known_at": known_at,
-            "source_hash": source_hash,
-            "snapshot_id": snapshot_id,
+            # Judged by when we asked: the source may have counted before a midnight that passed since.
+            "is_period_complete": end < asked.date(),
+            "value": count.value,
+            "unit": feed.unit,
             "schema_version": SCHEMA_VERSION,
+            **same,
         })
     return rows
 
 
-def _snapshot_id(known_at: datetime, dimension: str, year: int, attempt: int) -> str:
+def _snapshot_id(feed: Feed, known_at: datetime, dimension: str, year: int, attempt: int) -> str:
     """Names one attempt at one table. Its Parquet file and its record are called this too."""
-    return f"{SOURCE}-{known_at:%Y%m%dT%H%M%S%f}-{dimension}-{year}-{STATE}-try{attempt}"
+    return f"{feed.id}-{known_at:%Y%m%dT%H%M%S%f}-{dimension}-{year}-{STATE}-try{attempt}"
 
 
 def _to_parquet(rows: list[dict[str, Any]]) -> bytes:
@@ -119,36 +96,47 @@ def _to_parquet(rows: list[dict[str, Any]]) -> bytes:
     return out.getvalue()
 
 
-def _capture(root: Path, dimension: str, year: int, attempt: int) -> dict[str, Any]:
+def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int) -> dict[str, Any]:
     """Try one table once. Save what arrived and a record of how it went."""
     arrived: dict[str, Any] = {}
+    disk_problems: list[Exception] = []
 
     def keep(content: bytes) -> None:
+        if arrived:
+            raise ValueError("the feed gave more than one original file for one table")
         arrived["known_at"] = datetime.now(IST)
-        arrived["sha256"] = save_raw(root, content)
+        try:
+            arrived["sha256"] = save_raw(root, content)
+        except Exception as e:
+            disk_problems.append(e)
+            raise
 
     rows: list[dict[str, Any]] = []
     error = None
+    asked = datetime.now(IST)
     try:
-        table = fetch_month_wise(dimension, year, on_export=keep)
-        _check_table(table)
-        snapshot_id = _snapshot_id(arrived["known_at"], dimension, year, attempt)
-        rows = _to_rows(table, arrived["known_at"], arrived["sha256"], snapshot_id)
+        counts = feed.fetch(dimension, year, keep)
+        if disk_problems:
+            raise disk_problems[0]  # the feed must not hide it
+        if not arrived:
+            raise ValueError("the feed gave no original file")
+        rows = _to_rows(
+            feed, counts, asked, dimension=dimension, known_at=arrived["known_at"], source_hash=arrived["sha256"],
+            snapshot_id=_snapshot_id(feed, arrived["known_at"], dimension, year, attempt))
     except Exception as e:  # one table's surprise must not cost us the others
-        # Network errors are OSErrors too. Any other OSError is our disk, and trying again won't help.
-        if isinstance(e, (ArchiveError, OSError)) and not isinstance(e, requests.RequestException):
-            raise
+        if disk_problems:
+            raise  # trying again won't help
         error = f"{type(e).__name__}: {e}"
 
     known_at = arrived.get("known_at") or datetime.now(IST)
-    snapshot_id = _snapshot_id(known_at, dimension, year, attempt)
+    snapshot_id = _snapshot_id(feed, known_at, dimension, year, attempt)
     if error is None:
-        write_once(root / table_name(SOURCE, f"{known_at:%Y-%m}", snapshot_id), _to_parquet(rows))
+        write_once(root / table_name(feed.id, f"{known_at:%Y-%m}", snapshot_id), _to_parquet(rows))
     record = {
         "snapshot_id": snapshot_id,
         "schema_version": SCHEMA_VERSION,
-        "source": SOURCE,
-        "source_url": REPORT_URL,
+        "source": feed.id,
+        "source_url": feed.url,
         "dimension": dimension,
         "year": year,
         "state": STATE,
@@ -162,13 +150,13 @@ def _capture(root: Path, dimension: str, year: int, attempt: int) -> dict[str, A
     return record
 
 
-def collect(root: Path, tables: list[tuple[str, int]], attempts: int = 3, wait: float = 30,
+def collect(root: Path, feed: Feed, tables: list[Table], attempts: int = 3, wait: float = 30,
             sleep: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
     """Save each table, trying again after a wait. Returns the last record for each one."""
     results = []
     for dimension, year in tables:
         for attempt in range(1, attempts + 1):
-            record = _capture(root, dimension, year, attempt)
+            record = _capture(root, feed, dimension, year, attempt)
             if record["error"] is None or attempt == attempts:
                 break
             sleep(wait)
@@ -223,11 +211,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     started = datetime.now(IST)
-    tables = daily_tables(started)
+    feed = FEEDS["vahan"]
+    tables = feed.tables(started)
     results: list[dict[str, Any]] = []
     try:
         for table in tables:
-            results += collect(args.data_dir, [table], sleep=time.sleep)
+            results += collect(args.data_dir, feed, [table], sleep=time.sleep)
     except Exception as e:
         _finish(args, started, tables, results, stopped=f"{type(e).__name__}: {e}")
         raise

@@ -23,8 +23,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import CloudCopy, cache_folder, is_dataset_name
-from openbb_vahan.feeds import FEEDS, VAHAN, Feed
+from openbb_vahan.feed import Feed
+from openbb_vahan.feeds import FEEDS
 from openbb_vahan.insights import Archive
+from openbb_vahan.vahan_feed import VAHAN
 
 STATIC = Path(__file__).resolve().parent / "static"
 HOST = "127.0.0.1"  # this PC only: there is no login

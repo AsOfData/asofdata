@@ -136,8 +136,9 @@ def test_row_says_what_was_known_when_and_from_which_file(site, tmp_path):
         "known_at": NOW,
         "source_hash": hashlib.sha256(EXPORT.read_bytes()).hexdigest(),
         "snapshot_id": SNAPSHOT,
-        "schema_version": 2,
+        "schema_version": 3,
         "is_additive": True,
+        "published_at": None,  # Vahan does not say
     }
 
 
@@ -212,7 +213,7 @@ def test_good_read_is_recorded(site, tmp_path):
     result = collect(tmp_path, VAHAN, MAKER)
     assert records(tmp_path) == result == [{
         "snapshot_id": SNAPSHOT,
-        "schema_version": 2,
+        "schema_version": 3,
         "source": "vahan",
         "source_url": client.REPORT_URL,
         "dimension": "maker",

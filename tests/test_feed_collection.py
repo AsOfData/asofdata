@@ -3,7 +3,7 @@
 import hashlib
 import json
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 import pyarrow.parquet as pq
@@ -62,7 +62,8 @@ def test_a_feed_only_has_to_give_names_periods_and_counts(tmp_path):
         "source": "flights", "metric": "passengers", "dimension": "airline", "state": "ALL", "entity": "BIG AIR",
         "period_start": date(2026, 11, 1), "period_end": date(2026, 11, 30), "frequency": "M",
         "is_period_complete": True, "value": 9000, "unit": "passengers", "known_at": NOW,
-        "source_hash": sha256, "snapshot_id": snapshot, "schema_version": 2, "is_additive": True,
+        "source_hash": sha256, "snapshot_id": snapshot, "schema_version": 3, "is_additive": True,
+        "published_at": None,
     }]
     assert [p.parent.parent.name for p in tmp_path.glob("table/**/*.parquet")] == ["source=flights"]
     [record] = records(tmp_path)
@@ -181,7 +182,27 @@ def test_a_feed_of_whole_numbers_keeps_the_column_type_it_always_had(tmp_path):
 def test_each_row_says_whether_its_number_may_be_added_to_others(tmp_path, additive):
     """Registrations add up. A price, a rate or a stock level at the end of a month does not."""
     collect(tmp_path, feed(Count("BIG AIR", date(2026, 11, 1), 5), additive=additive), TABLES)
-    assert [(r["is_additive"], r["schema_version"]) for r in table_rows(tmp_path)] == [(additive, 2)]
+    assert [(r["is_additive"], r["schema_version"]) for r in table_rows(tmp_path)] == [(additive, 3)]
+
+
+# ---- When the source published it ----
+
+
+def test_the_time_the_source_published_a_number_is_kept_beside_the_time_we_saw_it(tmp_path):
+    new_york = timezone(timedelta(hours=-5))
+    published = datetime(2026, 12, 12, 16, 5, 9, tzinfo=new_york)
+    collect(tmp_path, feed(Count("BIG AIR", date(2026, 11, 1), 5, published_at=published),
+                           Count("SMALL AIR", date(2026, 11, 1), 6)), TABLES)
+    assert [(r["entity"], r["published_at"], r["known_at"]) for r in table_rows(tmp_path)] == [
+        ("BIG AIR", published, NOW), ("SMALL AIR", None, NOW)]
+
+
+def test_a_published_time_without_a_zone_is_refused(tmp_path):
+    """It could be out by half a day, and nobody could tell."""
+    vague = Count("BIG AIR", date(2026, 11, 1), 5, published_at=datetime(2026, 12, 12, 16, 5))
+    [result] = collect(tmp_path, feed(vague), TABLES, attempts=1)
+    assert "published time of BIG AIR, 2026-11-01 has no time zone" in result["error"]
+    assert table_rows(tmp_path) == []
 
 
 # ---- Days and quarters ----

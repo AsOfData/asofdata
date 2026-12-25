@@ -30,6 +30,9 @@ class Count:
     name: str
     period_start: date  # the day itself, or the first day of the month or quarter
     value: int | Decimal  # never a float, which cannot hold a number like 0.1 exactly
+    # When the source says it published this number, with a time zone. Leave it out if the source does not say.
+    # If it gives only a date, use the last second of that day there, so no number looks public too early.
+    published_at: datetime | None = None
 
 
 @dataclass(frozen=True)

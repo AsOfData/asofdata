@@ -42,7 +42,7 @@ from openbb_vahan.record_index import update
 log = logging.getLogger(__name__)
 
 STATE = "ALL"
-SCHEMA_VERSION = 2  # 2 added is_additive; raise this whenever the columns or their meaning change
+SCHEMA_VERSION = 3  # 2 added is_additive, 3 added published_at; raise this whenever the columns or their meaning change
 
 DIGITS, PLACES = 38, 10  # of a decimal: 28 digits before the point and 10 after
 
@@ -63,6 +63,7 @@ SCHEMA = pa.schema([
     ("snapshot_id", pa.string()),
     ("schema_version", pa.int32()),
     ("is_additive", pa.bool_()),
+    ("published_at", pa.timestamp("us", tz="+05:30")),  # by the source; empty if it does not say
 ])
 DECIMAL_SCHEMA = SCHEMA.set(SCHEMA.get_field_index("value"), pa.field("value", pa.decimal128(DIGITS, PLACES)))
 
@@ -96,6 +97,8 @@ def _to_rows(feed: Feed, counts: list[Count], asked: datetime, **same: Any) -> l
             continue
         if not _is_exact(count.value, feed.decimals):
             raise ValueError(f"{count.value!r} for {count.name}, {count.period_start} cannot be kept exactly")
+        if count.published_at is not None and count.published_at.utcoffset() is None:
+            raise ValueError(f"the published time of {count.name}, {count.period_start} has no time zone")
         rows.append({
             "source": feed.id,
             "metric": feed.metric,
@@ -110,6 +113,7 @@ def _to_rows(feed: Feed, counts: list[Count], asked: datetime, **same: Any) -> l
             "unit": feed.unit,
             "schema_version": SCHEMA_VERSION,
             "is_additive": feed.additive,
+            "published_at": count.published_at,
             **same,
         })
     return rows

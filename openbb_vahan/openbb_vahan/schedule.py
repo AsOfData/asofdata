@@ -1,7 +1,8 @@
 """Run the collector every evening by itself, with Windows Task Scheduler.
 
 The task calls `run` at 8 pm IST and a few times after. `run` collects only if this
-evening's tables are not all saved yet, so a late or failed start is made up for.
+evening's tables are not all saved yet, so a late or failed start is made up for. Once a month
+it also brings the Hugging Face copy back and checks it.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from huggingface_hub.utils import disable_progress_bars
 
-from openbb_vahan import collector
+from openbb_vahan import collector, restore_test
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import is_dataset_name
 from openbb_vahan.feed import Feed
@@ -94,25 +95,37 @@ def _is_saved(root: Path, feed: Feed, since: datetime, now: datetime) -> bool:
     return saved.issuperset(feed.tables(now))
 
 
+def _collect(root: Path, dataset: str | None, now: datetime) -> int:
+    """Collect each feed this evening still needs."""
+    due = [name for name, feed in FEEDS.items() if _is_due(root, feed, now)]
+    if not due:
+        print("This evening's tables are already saved. Nothing to do.")
+        return 0
+    code = collector.main(["--data-dir", str(root), *(word for name in due for word in ("--feed", name)),
+                           *(["--hf-dataset", dataset] if dataset else [])])
+    print(f"Finished with exit code {code}")
+    return code
+
+
 def _run(root: Path, dataset: str | None) -> int:
-    """Collect each feed this evening still needs. Everything printed goes to a monthly log."""
+    """Collect, then test the second copy if that is due. Everything printed goes to a monthly log.
+
+    Returns the collector's exit code, or 4 if only the restore test failed.
+    """
     now = datetime.now(IST)
     log = root / "logs" / f"collector-{now:%Y-%m}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a", encoding="utf-8") as out, redirect_stdout(out), redirect_stderr(out):
         print(f"--- {now:%Y-%m-%d %H:%M:%S}")
-        due = [name for name, feed in FEEDS.items() if _is_due(root, feed, now)]
-        if not due:
-            print("This evening's tables are already saved. Nothing to do.")
-            return 0
         disable_progress_bars()
         try:
-            code = collector.main(["--data-dir", str(root), *(word for name in due for word in ("--feed", name)),
-                                   *(["--hf-dataset", dataset] if dataset else [])])
+            code = _collect(root, dataset, now)
+            if dataset and restore_test.is_due(root, now):
+                failed = restore_test.main(["--data-dir", str(root), "--hf-dataset", dataset])
+                code = code or (4 if failed else 0)
         except Exception:
             traceback.print_exc()  # there is no window to show it in
             raise
-        print(f"Finished with exit code {code}")
         return code
 
 
@@ -143,7 +156,7 @@ def _install(root: Path, dataset: str | None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Set up the daily task, or do the task's work. Returns the collector's exit code from `run`."""
+    """Set up the daily task, or do the task's work. Returns the exit code of `run`."""
     parser = argparse.ArgumentParser(description="Run the collector every evening by itself.")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, about in (("install", "set up the daily Windows task"),

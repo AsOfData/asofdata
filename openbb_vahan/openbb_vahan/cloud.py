@@ -30,7 +30,7 @@ from huggingface_hub.errors import EntryNotFoundError
 from huggingface_hub.hf_api import RepoFile, RepoFolder
 
 from openbb_vahan.archive import ArchiveError, write_once
-from openbb_vahan.hf_upload import _describe, _is_refused
+from openbb_vahan.hf_upload import FOLDERS, _describe, _is_refused
 from openbb_vahan.record_index import INDEX, by_day, folder_id, load, parse, store
 
 DAYS = ".days.json"  # each day folder we hold in full, and its id on Hugging Face
@@ -108,6 +108,19 @@ class CloudCopy:
     def original(self, name: str) -> bytes | None:
         """The bytes Hugging Face has right now, not the ones kept here. None if it has no such file."""
         return self._download(name) if self._find([name]) else None
+
+    @_asks_hugging_face
+    def restore(self) -> tuple[str, list[str]]:
+        """Bring back every archive file, each checked. Returns the dataset's version, and the files' names."""
+        version = HfApi(token=True).dataset_info(self.dataset, timeout=TIMEOUT_SECONDS).sha
+        if version is None:
+            raise ArchiveError(f"no archive in {self.dataset}")
+        tree = HfApi(token=True).list_repo_tree(self.dataset, repo_type="dataset", revision=version, recursive=True)
+        files = [item for item in tree if isinstance(item, RepoFile) and item.path.startswith(FOLDERS)]
+        if not files:
+            raise ArchiveError(f"no archive files in {self.dataset}")
+        self._save(files, version)
+        return version, [file.path for file in files]
 
     def _path(self, name: str) -> Path:
         if ".." in name.split("/") or re.search(r"^/|[\\:]", name):

@@ -98,10 +98,11 @@ With `--hf-dataset OWNER/NAME`, the dashboard shows the dataset instead of a fol
 | `known_at` | When the original file arrived, as an exact time in IST |
 | `source_hash` | SHA-256 of the raw export, which is also its file name in `raw/` |
 | `snapshot_id` | One attempt at one table. Its Parquet file and its record in `captures/` have the same name |
-| `schema_version` | Raised whenever the columns or their meaning change. 1 until December 2026; 2 added `is_additive`. Files already saved keep their version |
+| `schema_version` | Raised whenever the columns or their meaning change. 1 until December 2026; 2 added `is_additive`, 3 added `published_at`. Files already saved keep their version |
 | `is_additive` | Whether the number may be added to others, across names and periods. True for registrations. False for prices, rates and levels. Version 1 files do not have it, and all hold registrations, which add up |
+| `published_at` | When the source says it published the number, as an exact time in IST. Empty when the source does not say, as with Vahan. Replays never use it: they go by `known_at`, the time we really had the number |
 
-The design follows [FRED/ALFRED](https://fred.stlouisfed.org/docs/api/fred/realtime_period.html), which keeps each value with the dates it was current. The frequency codes are FRED's too. `is_additive` settles what FRED leaves to the reader, who must choose sum, average or end of period. Like FRED, which sends each value as text, we keep decimals exactly as published and never as rounded floats. It differs in four ways: `known_at` is an exact time, not a date; the period has an explicit end; unfinished months are marked; and each row leads back to its source file.
+The design follows [FRED/ALFRED](https://fred.stlouisfed.org/docs/api/fred/realtime_period.html), which keeps each value with the dates it was current. The frequency codes are FRED's too. `is_additive` settles what FRED leaves to the reader, who must choose sum, average or end of period. Like FRED, which sends each value as text, we keep decimals exactly as published and never as rounded floats. It differs in five ways: `known_at` is an exact time, not a date; `published_at` keeps the source's own time apart from ours, as market-data vendors do; the period has an explicit end; unfinished months are marked; and each row leads back to its source file.
 
 Rows carry no stock symbols or ISINs. Those change with mergers and renames, so they belong in a separate, dated company table.
 

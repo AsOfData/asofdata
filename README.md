@@ -239,7 +239,7 @@ It only reads the archive and only answers on this PC. The page itself loads not
 2. Put its wording, unit and breakdowns in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`.
 3. Add it to `FEEDS` in `feeds.py`, and its companies to `sector_map.csv`.
 
-The archive can hold whole numbers or decimals (`decimals=True`), by day, month or quarter (`frequency="D"`, `"M"` or `"Q"`). A number that would not be kept exactly is refused, and that table counts as failed.
+The archive can hold whole numbers or decimals (`decimals=True`), by day, month or quarter (`frequency="D"`, `"M"` or `"Q"`). A number that would not be kept exactly is refused, and that table counts as failed. If the source says when it published a number, give that too, as `published_at` with a time zone.
 
 The dashboard shows only monthly amounts that add up, such as registrations or passengers. It lists a daily or quarterly feed but says it cannot show it yet. For prices, rates and levels, such as stock at the end of a month, set `additive=False`: they are collected and marked, and the dashboard says it cannot show them yet instead of adding them up wrongly. A dated event fits as a daily number.
 

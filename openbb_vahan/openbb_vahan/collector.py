@@ -41,7 +41,7 @@ from openbb_vahan.record_index import update
 log = logging.getLogger(__name__)
 
 STATE = "ALL"
-SCHEMA_VERSION = 1  # raise this whenever the columns or their meaning change
+SCHEMA_VERSION = 2  # 2 added is_additive; raise this whenever the columns or their meaning change
 
 DIGITS, PLACES = 38, 10  # of a decimal: 28 digits before the point and 10 after
 
@@ -61,6 +61,7 @@ SCHEMA = pa.schema([
     ("source_hash", pa.string()),
     ("snapshot_id", pa.string()),
     ("schema_version", pa.int32()),
+    ("is_additive", pa.bool_()),
 ])
 DECIMAL_SCHEMA = SCHEMA.set(SCHEMA.get_field_index("value"), pa.field("value", pa.decimal128(DIGITS, PLACES)))
 
@@ -107,6 +108,7 @@ def _to_rows(feed: Feed, counts: list[Count], asked: datetime, **same: Any) -> l
             "value": count.value,
             "unit": feed.unit,
             "schema_version": SCHEMA_VERSION,
+            "is_additive": feed.additive,
             **same,
         })
     return rows

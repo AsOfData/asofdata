@@ -196,6 +196,9 @@ class Archive:
         if self._feed.frequency != "M":  # every view here is by month
             raise ArchiveError(f"{self._feed.name} holds {FREQUENCIES[self._feed.frequency]} numbers, "
                                "which the dashboard cannot show yet")
+        if not self._feed.additive:  # every view here adds names together
+            raise ArchiveError(f"{self._feed.name} holds numbers that cannot be added up, "
+                               "which the dashboard cannot show yet")
         return found
 
     def _table_name(self, snapshot: Snapshot) -> str:

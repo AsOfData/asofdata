@@ -6,11 +6,14 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
 Table = tuple[str, int]  # a breakdown and a year, such as ("maker", 2026)
 Keep = Callable[[bytes], None]
+
+FREQUENCIES = {"D": "daily", "M": "monthly", "Q": "quarterly"}  # the codes FRED uses
 
 
 def load_page(feed_id: str) -> dict[str, Any]:
@@ -25,8 +28,8 @@ class Count:
     """One number as the source gives it."""
 
     name: str
-    period_start: date
-    value: int
+    period_start: date  # the day itself, or the first day of the month or quarter
+    value: int | Decimal  # never a float, which cannot hold a number like 0.1 exactly
 
 
 @dataclass(frozen=True)
@@ -45,3 +48,9 @@ class Feed:
     fetch: Callable[[str, int, Keep], list[Count]]
     links: Callable[[], dict[str, dict[str, str]]]  # name at the source -> the listed company behind it
     page: dict[str, Any]  # its wording and breakdowns, for the dashboard
+    frequency: str = "M"  # a key of FREQUENCIES
+    decimals: bool = False  # whether its numbers can have decimals; do not change it once a feed has data
+
+    def __post_init__(self) -> None:
+        if self.frequency not in FREQUENCIES:
+            raise ValueError(f"{self.frequency!r} is not one of {', '.join(FREQUENCIES)}")

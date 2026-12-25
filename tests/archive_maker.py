@@ -54,7 +54,7 @@ FLIGHTS = Feed(
 )
 
 
-def save_flights(monkeypatch, root, when, values):
+def save_flights(monkeypatch, root, when, values, feed=FLIGHTS):
     """Add one collection of a made-up second feed, in the same archive."""
 
     def fetch(dimension, year, keep):
@@ -63,4 +63,4 @@ def save_flights(monkeypatch, root, when, values):
                 for name, months in values.items() for i, value in enumerate(months)]
 
     with monkeypatch.context() as patch:
-        _collect_at(patch, root, when, replace(FLIGHTS, fetch=fetch), FLIGHTS.tables(when))
+        _collect_at(patch, root, when, replace(feed, fetch=fetch), feed.tables(when))

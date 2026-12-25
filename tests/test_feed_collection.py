@@ -4,6 +4,7 @@ import hashlib
 import json
 from dataclasses import replace
 from datetime import date, datetime
+from decimal import Decimal
 
 import pyarrow.parquet as pq
 import pytest
@@ -131,3 +132,83 @@ def test_a_disk_problem_is_not_hidden_by_a_feed_that_catches_it(tmp_path, monkey
     monkeypatch.setattr(collector, "save_raw", full)
     with pytest.raises(OSError, match="disk full"):
         collect(tmp_path, replace(FLIGHTS, fetch=fetch), TABLES, sleep=no_wait)
+
+
+# ---- Decimals ----
+
+
+def save_one(root, value, **changes):
+    [result] = collect(root, feed(Count("BIG AIR", date(2026, 11, 1), value), **changes), TABLES, attempts=1)
+    return result["error"], [r["value"] for r in table_rows(root)]
+
+
+@pytest.mark.parametrize("value", [Decimal("1234.56"), Decimal("0.0000000001"), Decimal("-3.10"), Decimal("1E+3"), 7])
+def test_decimals_are_kept_exactly(tmp_path, value):
+    assert save_one(tmp_path, value, decimals=True) == (None, [value])
+
+
+@pytest.mark.parametrize("value", [0.1, Decimal("0.12345678901"), Decimal("NaN"), Decimal("1E+30"), True, None, "7"])
+def test_a_number_that_would_not_be_kept_exactly_is_refused(tmp_path, value):
+    error, values = save_one(tmp_path, value, decimals=True)
+    assert "BIG AIR, 2026-11-01" in error
+    assert values == []
+
+
+@pytest.mark.parametrize("value", [Decimal("1.5"), Decimal(2), 1.5, True, None])
+def test_a_feed_of_whole_numbers_takes_nothing_else(tmp_path, value):
+    """Parquet would otherwise cut 1.5 down to 1 without a word."""
+    error, values = save_one(tmp_path, value)
+    assert "BIG AIR, 2026-11-01" in error
+    assert values == []
+
+
+def test_a_number_too_big_for_the_table_fails_only_its_own_table(tmp_path):
+    error, values = save_one(tmp_path, 2**70)
+    assert error is not None
+    assert values == []
+
+
+def test_a_feed_of_whole_numbers_keeps_the_column_type_it_always_had(tmp_path):
+    save_one(tmp_path, 7)
+    [path] = tmp_path.glob("table/**/*.parquet")
+    assert str(pq.read_schema(path).field("value").type) == "int64"
+
+
+# ---- Days and quarters ----
+
+
+def periods(root, frequency, *starts):
+    counts = [Count("BIG AIR", start, 5) for start in starts]
+    [result] = collect(root, feed(*counts, frequency=frequency), TABLES, attempts=1)
+    rows = [(r["period_start"], r["period_end"], r["frequency"], r["is_period_complete"]) for r in table_rows(root)]
+    return result["error"], rows
+
+
+def test_daily_numbers(tmp_path):
+    yesterday, today, tomorrow = (date(2026, 12, day) for day in (12, 13, 14))
+    assert periods(tmp_path, "D", yesterday, today, tomorrow) == (
+        None, [(yesterday, yesterday, "D", True), (today, today, "D", False)])
+
+
+def test_quarterly_numbers(tmp_path):
+    summer, now, later = date(2026, 7, 1), date(2026, 10, 1), date(2027, 1, 1)
+    assert periods(tmp_path, "Q", summer, now, later) == (
+        None, [(summer, date(2026, 9, 30), "Q", True), (now, date(2026, 12, 31), "Q", False)])
+
+
+@pytest.mark.parametrize(("start", "end"), [((2024, 1), (2024, 3, 31)), ((2024, 4), (2024, 6, 30))])
+def test_each_quarter_ends_on_its_last_day(tmp_path, start, end):
+    _, [(_, last_day, _, _)] = periods(tmp_path, "Q", date(*start, 1))
+    assert last_day == date(*end)
+
+
+@pytest.mark.parametrize("start", [date(2026, 11, 1), date(2026, 7, 2)])
+def test_a_quarter_that_starts_at_the_wrong_time_is_refused(tmp_path, start):
+    error, rows = periods(tmp_path, "Q", start)
+    assert f"{start} does not start a period" in error
+    assert rows == []
+
+
+def test_an_unknown_frequency_is_refused():
+    with pytest.raises(ValueError, match="'W' is not one of D, M, Q"):
+        feed(frequency="W")

@@ -20,7 +20,7 @@ def result(dimension, error=None):
 
 
 def test_report_of_a_good_run():
-    mail = build_report(STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES])
+    mail = build_report("Vahan", STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES])
     assert mail["Subject"] == "Vahan collector OK: 3 of 3 tables saved, 2026-12-23"
     assert mail["From"] == mail["To"] == "asofdata@gmail.com"
     assert mail.get_content() == (
@@ -33,7 +33,7 @@ def test_report_of_a_good_run():
 
 def test_report_gives_the_reason_for_each_failure():
     results = [result("maker"), result("fuel", "VahanError: page changed"), result("norms", "Timeout: slow")]
-    mail = build_report(STARTED, FINISHED, TABLES, results)
+    mail = build_report("Vahan", STARTED, FINISHED, TABLES, results)
     assert mail["Subject"] == "Vahan collector FAILED: 1 of 3 tables saved, 2026-12-23"
     assert mail.get_content() == (
         "Collected: 2026-12-23 20:00:05 to 20:01:09 IST\n"
@@ -46,7 +46,7 @@ def test_report_gives_the_reason_for_each_failure():
 
 
 def test_report_of_a_run_that_stopped_early():
-    mail = build_report(STARTED, FINISHED, TABLES, [result("maker")], stopped="OSError: disk full")
+    mail = build_report("Vahan", STARTED, FINISHED, TABLES, [result("maker")], stopped="OSError: disk full")
     assert mail["Subject"] == "Vahan collector FAILED: 1 of 3 tables saved, 2026-12-23"
     assert mail.get_content() == (
         "Collected: 2026-12-23 20:00:05 to 20:01:09 IST\n"
@@ -59,38 +59,38 @@ def test_report_of_a_run_that_stopped_early():
 
 
 def test_report_of_a_good_upload():
-    mail = build_report(STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES],
+    mail = build_report("Vahan", STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES],
                         upload="9 new files sent and checked")
     assert mail["Subject"] == "Vahan collector OK: 3 of 3 tables saved, 2026-12-23"
     assert mail.get_content().endswith("\nUpload: 9 new files sent and checked\n")
 
 
 def test_report_of_a_failed_upload():
-    mail = build_report(STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES], upload_error="offline")
+    mail = build_report("Vahan", STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES], upload_error="offline")
     assert mail["Subject"] == "Vahan collector UPLOAD FAILED: 3 of 3 tables saved, 2026-12-23"
     assert mail.get_content().endswith("\nUpload: FAILED, the next run will try again: offline\n")
 
 
 def test_failed_table_comes_before_a_failed_upload_in_the_subject():
-    mail = build_report(STARTED, FINISHED, TABLES, [result("maker", "x")], upload_error="offline")
+    mail = build_report("Vahan", STARTED, FINISHED, TABLES, [result("maker", "x")], upload_error="offline")
     assert mail["Subject"].startswith("Vahan collector FAILED:")
 
 
 def test_report_shows_both_dates_when_a_run_passes_midnight():
-    mail = build_report(datetime(2026, 12, 23, 23, 59, 30, tzinfo=IST),
+    mail = build_report("Vahan", datetime(2026, 12, 23, 23, 59, 30, tzinfo=IST),
                         datetime(2026, 12, 24, 0, 1, 0, tzinfo=IST), [], [])
     assert "Collected: 2026-12-23 23:59:30 to 2026-12-24 00:01:00 IST\n" in mail.get_content()
 
 
 def test_report_says_where_the_data_is_stored():
-    mail = build_report(STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES],
+    mail = build_report("Vahan", STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES],
                         stored=["This PC: D:\\archive", "Hugging Face: https://example.com/data"])
     assert ("Failures: none\nStored in:\n- This PC: D:\\archive\n"
             "- Hugging Face: https://example.com/data\nUpload: ") in mail.get_content()
 
 
 def test_report_does_not_claim_storage_when_nothing_was_saved():
-    mail = build_report(STARTED, FINISHED, TABLES, [result("maker", "x")], stored=["This PC: D:\\archive"])
+    mail = build_report("Vahan", STARTED, FINISHED, TABLES, [result("maker", "x")], stored=["This PC: D:\\archive"])
     assert "\nStored in: nothing was saved in this run\n" in mail.get_content()
     assert "archive" not in mail.get_content()
 
@@ -126,7 +126,7 @@ def gmail(monkeypatch):
 def test_email_goes_through_gmail_with_the_password_from_this_pc(gmail, monkeypatch):
     saved = {("asofdata-collector", "asofdata@gmail.com"): "stored-on-pc"}
     monkeypatch.setattr(keyring, "get_password", lambda service, user: saved.get((service, user)))
-    mail = build_report(STARTED, FINISHED, [], [])
+    mail = build_report("Vahan", STARTED, FINISHED, [], [])
     send(mail)
     assert gmail == [
         ("connect", "smtp.gmail.com", 465, 30),
@@ -139,12 +139,18 @@ def test_email_goes_through_gmail_with_the_password_from_this_pc(gmail, monkeypa
 def test_spaces_pasted_with_the_password_are_ignored(gmail, monkeypatch):
     """Google shows an app password in groups of four, sometimes with non-breaking spaces."""
     monkeypatch.setattr(keyring, "get_password", lambda service, user: "ab cd\xa0ef ")
-    send(build_report(STARTED, FINISHED, [], []))
+    send(build_report("Vahan", STARTED, FINISHED, [], []))
     assert gmail[1] == ("login", "asofdata@gmail.com", "abcdef")
 
 
 def test_missing_password_says_how_to_add_it(gmail, monkeypatch):
     monkeypatch.setattr(keyring, "get_password", lambda service, user: None)
     with pytest.raises(EmailNotSet, match="keyring set asofdata-collector asofdata@gmail.com"):
-        send(build_report(STARTED, FINISHED, [], []))
+        send(build_report("Vahan", STARTED, FINISHED, [], []))
     assert gmail == []
+
+
+def test_a_feed_that_stopped_before_its_first_table_is_not_reported_as_good():
+    mail = build_report("Flights", STARTED, FINISHED, [], [], stopped="KeyError: 'x'")
+    assert mail["Subject"] == "Flights collector FAILED: 0 of 0 tables saved, 2026-12-23"
+    assert "- the run stopped here: KeyError: 'x'\n" in mail.get_content()

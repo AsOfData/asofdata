@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import subprocess  # nosec B404
 import sys
@@ -23,7 +24,10 @@ from huggingface_hub.utils import disable_progress_bars
 from openbb_vahan import collector
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import is_dataset_name
-from openbb_vahan.vahan_feed import VAHAN
+from openbb_vahan.feed import Feed
+from openbb_vahan.feeds import FEEDS
+
+log = logging.getLogger(__name__)
 
 HOUR = 20  # 8 pm in India
 TASK = "AsOfData collector"
@@ -32,7 +36,7 @@ TASK = "AsOfData collector"
 # and Hugging Face login. It starts at 8 pm and looks again hourly, the last time at 11 pm.
 DEFINITION = """<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Saves the day's Vahan tables.</Description></RegistrationInfo>
+  <RegistrationInfo><Description>Saves the day's tables.</Description></RegistrationInfo>
   <Triggers>
     <CalendarTrigger>
       <Repetition><Interval>PT1H</Interval><Duration>PT3H30M</Duration></Repetition>
@@ -67,33 +71,44 @@ def _last_due(now: datetime) -> datetime:
     return due if due <= now else due - timedelta(days=1)
 
 
-def _is_saved(root: Path, since: datetime, now: datetime) -> bool:
-    """Whether every table the collector wants has been saved since then."""
+def _is_due(root: Path, feed: Feed, now: datetime) -> bool:
+    """Whether a feed still has to be collected this evening."""
+    try:
+        return not _is_saved(root, feed, _last_due(now), now)
+    except Exception:
+        log.exception("%s: could not tell what is saved", feed.name)
+        return True  # the collector then meets the same problem, and reports it by email
+
+
+def _is_saved(root: Path, feed: Feed, since: datetime, now: datetime) -> bool:
+    """Whether every table of a feed has been saved since then."""
     saved = set()
     for day in {since.date(), now.date()}:
-        for path in (root / "captures" / day.isoformat()).glob("*.json"):
+        for path in (root / "captures" / day.isoformat()).glob(f"{feed.id}-*.json"):
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
                 if record["error"] is None and datetime.fromisoformat(record["known_at"]) >= since:
                     saved.add((record["dimension"], record["year"]))
             except (ValueError, TypeError, KeyError):
                 continue  # damaged, so it does not show that anything was saved
-    return saved.issuperset(VAHAN.tables(now))
+    return saved.issuperset(feed.tables(now))
 
 
 def _run(root: Path, dataset: str | None) -> int:
-    """Collect if this evening still needs it. Everything printed goes to a monthly log."""
+    """Collect each feed this evening still needs. Everything printed goes to a monthly log."""
     now = datetime.now(IST)
     log = root / "logs" / f"collector-{now:%Y-%m}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     with log.open("a", encoding="utf-8") as out, redirect_stdout(out), redirect_stderr(out):
         print(f"--- {now:%Y-%m-%d %H:%M:%S}")
-        if _is_saved(root, _last_due(now), now):
+        due = [name for name, feed in FEEDS.items() if _is_due(root, feed, now)]
+        if not due:
             print("This evening's tables are already saved. Nothing to do.")
             return 0
         disable_progress_bars()
         try:
-            code = collector.main(["--data-dir", str(root), *(["--hf-dataset", dataset] if dataset else [])])
+            code = collector.main(["--data-dir", str(root), *(word for name in due for word in ("--feed", name)),
+                                   *(["--hf-dataset", dataset] if dataset else [])])
         except Exception:
             traceback.print_exc()  # there is no window to show it in
             raise

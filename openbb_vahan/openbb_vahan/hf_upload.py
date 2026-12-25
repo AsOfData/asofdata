@@ -40,7 +40,8 @@ class Confirmed:
 
     dataset: str
     commit: str | None = None  # the version in which we last confirmed everything
-    days: dict[str, str] = field(default_factory=dict)  # each day, and a fingerprint of its list of records
+    # Each feed's days, written vahan/2026-12-23, and a fingerprint of each one's list of records
+    days: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -74,10 +75,10 @@ def _save_note(root: Path, note: Confirmed) -> None:
         os.unlink(temp_name)
 
 
-def _records_by_day(root: Path) -> dict[str, list[str]]:
-    """The names of the records on this PC, for each day."""
+def _records_by_day(root: Path, source: str) -> dict[str, list[str]]:
+    """The names of one feed's records on this PC, for each day."""
     folders = [folder for folder in sorted(root.glob("captures/*")) if folder.is_dir()]
-    return {folder.name: sorted(path.name for path in folder.glob("*.json")) for folder in folders}
+    return {folder.name: sorted(path.name for path in folder.glob(f"{source}-*.json")) for folder in folders}
 
 
 def _files_of(root: Path, record_name: str) -> list[str]:
@@ -151,7 +152,7 @@ def _check_earlier_files(api: HfApi, dataset: str, confirmed: str, now: str) -> 
         raise UploadError(f"changed or deleted on Hugging Face by someone else: {_listed(lost)}")
 
 
-def _upload_once(api: HfApi, root: Path, dataset: str) -> str:
+def _upload_once(api: HfApi, root: Path, dataset: str, source: str) -> str:
     info = api.dataset_info(dataset, timeout=TIMEOUT_SECONDS)
     if info.private is not True or info.sha is None:
         raise UploadError(f"{dataset} is not private, so nothing was sent")
@@ -160,12 +161,12 @@ def _upload_once(api: HfApi, root: Path, dataset: str) -> str:
     if done.commit is not None and done.commit != info.sha:
         _check_earlier_files(api, dataset, done.commit, info.sha)
 
-    records = _records_by_day(root)
-    days = {day: hashlib.sha256("\n".join(names).encode()).hexdigest()[:16] for day, names in records.items()}
+    records = {day: names for day, names in _records_by_day(root, source).items() if names}
+    days = {f"{source}/{day}": hashlib.sha256("\n".join(names).encode()).hexdigest()[:16] for day, names in records.items()}
     unfinished = [f"captures/{day}/{name}" for day, names in records.items()
-                  if done.days.get(day) != days[day] for name in names]
+                  if done.days.get(f"{source}/{day}") != days[f"{source}/{day}"] for name in names]
     if not unfinished and done.commit is None:
-        raise UploadError(f"no archive files in {root}")
+        raise UploadError(f"no archive files of {source} in {root}")
     files = {name: _read(root, name) for record in unfinished for name in _files_of(root, record)}
 
     remote = _look_up(api, dataset, info.sha, list(files))
@@ -204,16 +205,16 @@ def _is_refused(error: Exception) -> bool:
     return isinstance(error, LocalTokenNotFoundError)
 
 
-def upload(root: Path, dataset: str, attempts: int = 3, wait: float = 30,
+def upload(root: Path, dataset: str, source: str, attempts: int = 3, wait: float = 30,
            sleep: Callable[[float], None] = time.sleep) -> str:
-    """Send what the dataset does not have yet, and check it. Returns a summary.
+    """Send what the dataset does not have yet of one feed, and check it. Returns a summary.
 
     Raises UploadError if anything is missing, different or unchecked. Never changes the archive,
     only its own note in the data folder.
     """
     for attempt in range(1, attempts + 1):
         try:
-            return _upload_once(HfApi(token=True), root, dataset)
+            return _upload_once(HfApi(token=True), root, dataset, source)
         except UploadError:
             raise  # trying again would not help
         except Exception as e:

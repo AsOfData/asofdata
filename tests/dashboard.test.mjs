@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import * as logic from '../openbb_vahan/openbb_vahan/static/logic.js'
+import * as strategy from '../openbb_vahan/openbb_vahan/static/strategy/pages.js'
 
 const month = (name, value, complete = true) => ({ month: name, value, complete })
 
@@ -362,4 +363,101 @@ test('every name one page file takes from another is really there', async () => 
       for (const name of names.split(',').map((text) => text.trim()).filter(Boolean)) assert.ok(name in given, `${file} needs ${name} from ${from}`)
     }
   }
+})
+
+// ---- Strategy Analytics: a page of made-up numbers ----------------------------------------------
+
+const strategyPage = (address, choices) => strategy.render({ ...strategy.open(address), ...choices })
+const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+const shows = (html, ...texts) => texts.forEach((text) => assert.ok(words(html).includes(text), `missing: ${text}`))
+
+test('strategy: it opens on live performance, also for an unknown address', () => {
+  for (const address of ['', '#nowhere', '#live/nowhere', '#constructor', '#live/constructor']) {
+    assert.deepEqual(strategy.open(address), strategy.open('#live/active-positions'))
+  }
+})
+
+test('strategy: live performance shows its strip, tabs and positions', () => {
+  shows(strategyPage('#live'), 'Jane | Algo Analytics', 'NAV ₹12,47,850', 'Daily P&amp;L +₹18,250', 'Return +3.98%', 'Cash ₹2,15,420', 'Positions ₹10,32,430', 'Active 12', 'Total 127',
+    'Active Positions All Trades Closed Trades Executions Audit Log',
+    'Active MKT_Strategy_1 BANKNIFTY BUY ₹48,250 ₹48,890 25 +₹16,000 +3.2% A 09:15:23',
+    'Active MKT_Strategy_2 MIDCPNIFTY SELL ₹12,850 ₹12,920 100 -₹7,000 -2.1% C 12:30:18')
+})
+
+test('strategy: analytics shows its strip, chart figures and side panels', () => {
+  shows(strategyPage('#analytics'), 'Jane | Algo Analytics', 'Total Return +24.78%', 'Annualized +18.45%', 'Sharpe 1.42', 'Sortino 1.85', 'Max DD -8.5%', 'Volatility 15.2%', 'Beta 0.85',
+    'Equity Curve Performance Metrics Benchmark Comparison Attribution Analysis', '1D 1W 1M 3M 1Y ALL', '₹12,47,850 Current NAV +₹2,47,850 Total P&amp;L', '127 Total Trades',
+    'Tracking Error: 5.2%', 'Information Ratio: 1.24', 'Correlation (NIFTY): 0.72', 'Downside Deviation: 9.8%', 'Grade A +₹1,85,450', 'Grade B +₹78,200', 'Grade C -₹15,800', '45 Avg Days/Trade', '-3 Worst Month', '67%', '₹3,250')
+})
+
+test('strategy: risk management shows its own menu, alerts and limits', () => {
+  shows(strategyPage('#risk'), 'Jane | Risk Management', 'Portfolio VaR -₹32,450', 'Current DD -2.4%', 'Position Size 82.7%', 'Drawdown Analysis Risk Controls VaR Analysis Stress Testing Correlation Matrix',
+    'Risk Controls Position Limits Loss Limits Exposure Limits Correlation Limits Settings Risk Parameters Alerts', '45 days Max Duration', '12 days Current Duration', 'VaR Threshold 99% VaR approaching limit',
+    'Calmar Ratio: 2.17', 'Position Exposure 82.7% Limit: 85%', 'Daily Loss Limit ₹12,450 Limit: ₹50,000', 'VaR Utilization ₹32,450', 'Sector Concentration 45%')
+})
+
+test('strategy: reports shows its own menu, filters and list', () => {
+  shows(strategyPage('#reports'), 'Jane | Report Center', 'Total Reports 247', 'Generated Today 12', 'Storage Used 2.4GB', 'Avg Gen Time 3.2s', 'All Reports Performance Risk Analysis Attribution Scheduled',
+    'Report Types Performance Reports Risk Reports Attribution Analysis Custom Reports Settings Templates Scheduling Distribution', 'Apply Filters',
+    'Monthly Performance Report - Dec 2024 Performance All Strategies Dec 2024 2024-12-31 23:59 Ready 2.4 MB View Download Share', 'Daily Trading Summary Summary MKT_Strategy_2 2024-12-31 Scheduled: 18:00 Generating - Cancel')
+})
+
+test('strategy: every link on every page leads somewhere with something to see', () => {
+  const seen = new Set()
+  const visit = (address) => {
+    if (seen.has(address)) return
+    seen.add(address)
+    const at = strategy.open(address)
+    assert.equal(`#${at.page}/${at.view}`, address)
+    const html = strategy.render(at)
+    assert.ok(!/undefined|NaN|\[object/.test(html), address)
+    assert.equal((html.match(/aria-current="page"/g) ?? []).length >= 1, true, `nothing is marked as open: ${address}`)
+    assert.match(html, /<table|class="chart/, address)
+    for (const [, next] of html.matchAll(/href="(#[^"]+)"/g)) visit(next)
+  }
+  visit('#live/active-positions')
+  assert.ok(seen.size > 30)
+})
+
+test('strategy: positions can be filtered by strategy, grade and symbol together', () => {
+  const symbols = (filters) => strategy.positions(filters).map((row) => row.symbol)
+  assert.equal(symbols({}).length, 5)
+  assert.deepEqual(symbols({ strategy: 'MKT_Strategy_2' }), ['FINNIFTY', 'MIDCPNIFTY'])
+  assert.deepEqual(symbols({ strategy: 'MKT_Strategy_1', grade: 'B' }), ['NIFTY', 'SENSEX'])
+  assert.deepEqual(symbols({ symbol: 'NIFTY' }), ['NIFTY'])
+  shows(strategyPage('#live', { filters: { strategy: 'MKT_Strategy_2', grade: 'B' } }), 'No positions match')
+})
+
+test('strategy: reports can be filtered by type, strategy, status and date', () => {
+  const names = (filters) => strategy.reports(filters).map((row) => row.name)
+  assert.equal(names({}).length, 4)
+  assert.deepEqual(names({ type: 'Risk' }), ['Risk Analysis - Weekly Summary'])
+  assert.deepEqual(names({ strategy: 'MKT_Strategy_2', status: 'Generating' }), ['Daily Trading Summary'])
+  assert.deepEqual(names({ from: '2024-12-30', to: '2024-12-30' }), ['Risk Analysis - Weekly Summary'])
+})
+
+test('strategy: the name leads back to the main dashboard', () => {
+  assert.match(strategyPage('#live'), /<a class="brand" href="\.\.\/"/)
+})
+
+test('strategy: chosen filters stay chosen', () => {
+  assert.match(strategyPage('#live', { filters: { grade: 'B' } }), /<option value="B" selected>/)
+  assert.match(strategyPage('#reports', { filters: { from: '2024-12-30' } }), /value="2024-12-30"/)
+})
+
+test('strategy: each range draws its own line, and marks its button', () => {
+  for (const [address, ranges, usual] of [['#analytics', ['1D', '1W', '1M', '3M', '1Y', 'ALL'], '1M'], ['#risk', ['1M', '3M', '1Y', 'ALL'], '3M']]) {
+    const lines = ranges.map((range) => strategyPage(address, { range }).match(/<polyline[^>]+points="([^"]+)"/)[1])
+    assert.equal(new Set(lines).size, ranges.length)
+    assert.match(strategyPage(address), new RegExp(`aria-pressed="true"[^>]*>${usual}<`))
+  }
+})
+
+test('strategy: nothing needs inline styles or scripts, which the server refuses', () => {
+  for (const address of ['#live', '#analytics', '#risk', '#reports']) assert.doesNotMatch(strategyPage(address), /\sstyle=|\son\w+=|<script/)
+})
+
+test('strategy: it asks no server for anything', () => {
+  const folder = new URL('../openbb_vahan/openbb_vahan/static/strategy/', import.meta.url)
+  for (const file of readdirSync(folder)) assert.doesNotMatch(readFileSync(new URL(file, folder), 'utf8'), /fetch\(|XMLHttpRequest|WebSocket|EventSource|\/api\/|https?:/, file)
 })

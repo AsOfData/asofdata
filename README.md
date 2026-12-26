@@ -243,6 +243,7 @@ Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added
 - **What changed:** compares two collections, including late changes to finished months.
 - **Proof:** each number shows when we knew it and the fingerprint of its original file, and can check that file again.
 - **Export CSV:** every row carries its time and fingerprint.
+- **Strategy Analytics:** a design sample in a tab of its own. Every number in it is made up, and it reads nothing.
 
 It only reads the archive and only answers on this PC. The page itself loads nothing from the internet, and the server contacts only Hugging Face, and only with `--hf-dataset`. It has no login, so do not put it on a network.
 

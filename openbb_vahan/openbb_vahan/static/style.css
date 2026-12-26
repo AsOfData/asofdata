@@ -90,7 +90,9 @@ button:disabled { opacity: 0.4; cursor: default; }
 .segment { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
 .segment button { border: 0; border-radius: 0; background: none; color: var(--muted); padding: 5px 11px; }
 .segment button + button { border-left: 1px solid var(--border); }
-.segment button:hover { color: var(--ink); }
+.segment a { padding: 5px 11px; color: var(--muted); text-decoration: none; }
+.segment button + a { border-left: 1px solid var(--border); }
+.segment button:hover, .segment a:hover { color: var(--ink); }
 .segment button:focus-visible { outline-offset: -2px; }
 .segment button[aria-current], .segment button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 

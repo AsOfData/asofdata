@@ -243,10 +243,30 @@ Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added
 - **What changed:** compares two collections, including late changes to finished months.
 - **Proof:** each number shows when we knew it and the fingerprint of its original file, and can check that file again.
 - **Export CSV:** every row carries its time and fingerprint.
+- **Strategy Analytics:** our gold paper trading on a Bybit demo account, in a tab of its own. See [below](#strategy-analytics).
 
-It only reads the archive and only answers on this PC. The page itself loads nothing from the internet, and the server contacts only Hugging Face, and only with `--hf-dataset`. It has no login, so do not put it on a network.
+It only reads the archive and only answers on this PC. The page itself loads nothing from the internet, and the server contacts only Hugging Face, and only with `--hf-dataset` or `--gold-dataset`. It has no login, so do not put it on a network.
 
-**Adding a feed.** The collector and the page have nothing about Vahan in their code. To add another feed:
+### Strategy Analytics
+
+It shows the gold paper trading results from their own **private** Hugging Face dataset. The trading server writes that dataset; the dashboard only reads it and never contacts the server. The results are not in this repo and must never be.
+
+Once on each PC, save a fine-grained token that can only **read** that one dataset. It asks for the token and does not show it:
+
+```powershell
+.venv\Scripts\python.exe -m keyring set asofdata-gold-results read-only
+```
+
+Then add `--gold-dataset OWNER/NAME` to either command above.
+
+- Only trades that Bybit really filled are counted. The strategy’s own estimates are not.
+- Every page reads all its files from one version of the dataset, and looks for a newer one once a minute.
+- If the dataset cannot be read or a file is wrong, the last good data stays, with its time and the reason.
+- It warns if there has been no new candle for more than 15 minutes.
+
+### Adding a feed
+
+The collector and the page have nothing about Vahan in their code. To add another feed:
 
 1. Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. It can also set its own `time_limit`, `attempts` and `wait` in seconds; keep all the limits together under 100 minutes, because Windows stops the evening's task after two hours. The shared collector does the rest: time limit, retries, fingerprints, times, unfinished periods, records, upload and email.
 2. Put its wording, unit and breakdowns in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`.

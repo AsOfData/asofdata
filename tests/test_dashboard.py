@@ -136,12 +136,21 @@ def test_damaged_archive_is_reported(site, root):
     ("path", "kind"), [("/", "text/html"), ("/app.js", "javascript"), ("/charts.js", "javascript"), ("/dom.js", "javascript"),
                        ("/logic.js", "javascript"),
                        ("/desk.js", "javascript"), ("/pieces.js", "javascript"), ("/feed.js", "javascript"),
-                       ("/style.css", "text/css")]
+                       ("/style.css", "text/css"),
+                       ("/strategy/", "text/html"), ("/strategy/app.js", "javascript"), ("/strategy/pages.js", "javascript"),
+                       ("/strategy/style.css", "text/css")]
 )
 def test_page_and_its_files_are_served(site, path, kind):
     reply = site(path)
     assert reply.status_code == 200
     assert kind in reply.headers["content-type"]
+
+
+def test_strategy_analytics_has_a_tab(site):
+    tabs = site("/").text.split('<nav id="tabs"')[1].split("</nav>")[0]
+    assert 'href="strategy/"' in tabs
+    assert "Strategy Analytics" in tabs
+    assert "<title>Strategy Analytics</title>" in site("/strategy/").text
 
 
 def test_scripts_run_even_if_windows_calls_them_plain_text(root, monkeypatch):

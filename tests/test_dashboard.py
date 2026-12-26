@@ -138,7 +138,7 @@ def test_damaged_archive_is_reported(site, root):
                        ("/desk.js", "javascript"), ("/pieces.js", "javascript"), ("/feed.js", "javascript"),
                        ("/style.css", "text/css"),
                        ("/strategy/", "text/html"), ("/strategy/app.js", "javascript"), ("/strategy/pages.js", "javascript"),
-                       ("/strategy/data.js", "javascript"), ("/strategy/style.css", "text/css")]
+                       ("/strategy/style.css", "text/css")]
 )
 def test_page_and_its_files_are_served(site, path, kind):
     reply = site(path)

@@ -365,99 +365,171 @@ test('every name one page file takes from another is really there', async () => 
   }
 })
 
-// ---- Strategy Analytics: a page of made-up numbers ----------------------------------------------
+// ---- Strategy Analytics: our gold paper trading -------------------------------------------------
 
-const strategyPage = (address, choices) => strategy.render({ ...strategy.open(address), ...choices })
-const words = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
-const shows = (html, ...texts) => texts.forEach((text) => assert.ok(words(html).includes(text), `missing: ${text}`))
+const none = { trades: 0, wins: 0, win_rate: null, gross: null, fees: null, net: null, average: null, best: null, worst: null, profit_factor: null, max_drawdown: null }
+const nothing = { dataset: 'someone/gold', version: null, read_at: '2026-12-28 12:02:00', problem: null, stale: false, last_candle: '2026-12-28 12:00:00',
+  account: null, trades: [], not_counted: [], signals: [], total: none, by_setup: [], curve: [], backtest: null, missing: [] }
+const trade = { trade_id: 'k1', setup: 'Elephant', side: 'long', status: 'filled', grade: 'F', entry_time: '2026-12-28 09:05:00', exit_time: '2026-12-28 09:30:00', qty: 0.2,
+  entry: 3600, exit: 3620, initial_stop: 3590, exit_reason: 'ma8', reason: '', funding: 0.01, gross: 4, fees: 0.8, net: 3.2 }
+const total = { trades: 2, wins: 1, win_rate: 0.5, gross: 2, fees: 1.6, net: 0.4, average: 0.2, best: 3.2, worst: -2.8, profit_factor: 1.142857, max_drawdown: 2.8 }
+const results = { ...nothing, total, trades: [{ ...trade, trade_id: 'k2', setup: 'Colour Change', side: 'short', grade: null, exit_time: '2026-12-28 10:40:00', net: -2.8, gross: -2, funding: null, initial_stop: null }, trade],
+  not_counted: [{ ...trade, trade_id: '2026-12-28 11:00:00|long', status: 'not_filled', entry_time: '', reason: 'daily loss limit reached' }],
+  signals: [{ time: '2026-12-28 09:05:02', event: 'ENTRY', side: 'long', setup: 'Elephant', reason: '', detail: '', price: 3600, stop: 3590 }],
+  by_setup: [{ ...total, setup: 'Elephant', trades: 1, net: 3.2, win_rate: 1, average: 3.2 }],
+  curve: [{ time: '2026-12-28 09:30:00', net: 3.2, drawdown: 0 }, { time: '2026-12-28 10:40:00', net: 0.4, drawdown: -2.8 }],
+  account: { time: '2026-12-28 12:00:20', side: 'long', status: 'ok', qty: 0.2, avg_entry: 3600, price: 3610, stop: 3590, open_pnl: 2, today_pnl: 1.6, at_stop: -2 },
+  backtest: { ...total, trades: 53, wins: 15, win_rate: 15 / 53, gross: 11.87, fees: 48.45, net: -36.58, average: -0.69, first: '2026-08-01', last: '2026-08-08', by_setup: [] } }
 
-test('strategy: it opens on live performance, also for an unknown address', () => {
-  for (const address of ['', '#nowhere', '#live/nowhere', '#constructor', '#live/constructor']) {
-    assert.deepEqual(strategy.open(address), strategy.open('#live/active-positions'))
+const strategyPage = (address, data = results) => strategy.render(strategy.open(address), data)
+const words = (html) => html.replace(/<title>.*?<\/title>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+const shows = (html, ...texts) => texts.forEach((text) => assert.ok(words(html).includes(text), `missing: ${text}\nin: ${words(html)}`))
+const VIEWS = ['#live/open-position', '#live/closed-trades', '#live/not-counted', '#live/signals', '#analytics/profit', '#analytics/by-setup', '#analytics/against-backtest', '#risk/drawdown']
+
+test('strategy: it opens on the open position, also for an unknown address', () => {
+  for (const address of ['', '#nowhere', '#live/nowhere', '#constructor', '#live/constructor']) assert.deepEqual(strategy.open(address), { page: 'live', view: 'open-position' })
+})
+
+test('strategy: money and numbers carry their sign, and unknown is a dash', () => {
+  assert.equal(strategy.money(3.2), '+3.20')
+  assert.equal(strategy.money(-2804.5), '−2,804.50')
+  assert.equal(strategy.money(0), '0.00')
+  assert.equal(strategy.money(-0.001), '0.00')
+  assert.equal(strategy.money(null), '–')
+  assert.equal(strategy.plain(null), '–')
+  assert.equal(strategy.plain(3600), '3,600')
+})
+
+test('strategy: every page says it is a demo and what the numbers are', () => {
+  for (const view of VIEWS) shows(strategyPage(view), 'Demo account', 'Net after fees +0.40 USDT', 'Finished trades 2', 'Win rate 50%', 'Today +1.60 USDT', 'Last candle 28 Dec, 12:00 IST')
+})
+
+test('strategy: the open position', () => {
+  shows(strategyPage('#live'), 'Long 0.2 PAXG', 'Entry 3,600', 'Price 3,610', 'Stop 3,590', 'Open profit or loss +2.00 USDT', 'If the stop is hit −2.00 USDT', 'As of 28 Dec, 12:00 IST')
+  shows(strategyPage('#live', { ...results, account: { ...results.account, side: 'flat', qty: 0 } }), 'No open position')
+  shows(strategyPage('#live', nothing), 'No account data yet')
+  shows(strategyPage('#live', { ...results, account: { ...results.account, side: null, status: 'partial' } }), 'Bybit did not give the position')
+})
+
+test('strategy: a partly read account says so', () => {
+  shows(strategyPage('#live', { ...results, account: { ...results.account, status: 'partial', today_pnl: null } }), 'Today –', 'Some values could not be read')
+})
+
+test('strategy: finished trades with their real prices and costs', () => {
+  shows(strategyPage('#live/closed-trades'), '28 Dec, 09:05 28 Dec, 09:30 Elephant Long F 0.2 3,600 3,620 ma8 +4.00 0.80 +3.20 −0.01', 'Colour Change Short –')
+  shows(strategyPage('#live/closed-trades', nothing), 'No finished trades yet')
+})
+
+test('strategy: entries that are not counted say why', () => {
+  shows(strategyPage('#live/not-counted'), '2026-12-28 11:00:00|long', 'Not filled', 'daily loss limit reached')
+})
+
+test('strategy: signals', () => {
+  shows(strategyPage('#live/signals'), '28 Dec, 09:05 ENTRY Elephant Long 3,600 3,590')
+  shows(strategyPage('#live/signals', nothing), 'No signals yet')
+})
+
+test('strategy: profit is drawn trade by trade from zero', () => {
+  const html = strategyPage('#analytics')
+  shows(html, 'Profit after fees', 'Gross +2.00 USDT', 'Fees 1.60 USDT', 'Average trade +0.20 USDT', 'Best trade +3.20', 'Worst trade −2.80', 'Profit factor 1.14')
+  assert.equal(html.match(/<polyline[^>]+points="([^"]+)"/)[1], '0,100 200,0 400,87.5')
+  assert.match(html, /<title>28 Dec, 10:40: \+0\.40 USDT<\/title>/)
+  shows(strategyPage('#analytics', nothing), 'No finished trades yet')
+  assert.doesNotMatch(strategyPage('#analytics', nothing), /<svg/)
+})
+
+test('strategy: a flat line is still drawn', () => {
+  assert.doesNotMatch(strategyPage('#analytics', { ...results, curve: [{ time: '2026-12-28 09:30:00', net: 0, drawdown: 0 }] }), /NaN|Infinity/)
+})
+
+test('strategy: results by setup', () => shows(strategyPage('#analytics/by-setup'), 'Elephant 1 100% +3.20 +3.20'))
+
+test('strategy: demo beside the backtest, compared per trade, with a warning while there are few', () => {
+  const html = strategyPage('#analytics/against-backtest')
+  shows(html, 'Backtest 1 Aug to 8 Aug 2026', 'Net per trade +0.20 −0.69', 'Fees per trade 0.80 0.91', 'Win rate 50% 28%', 'Trades 2 53', 'Too few demo trades to compare')
+  assert.ok(!words(strategyPage('#analytics/against-backtest', { ...results, total: { ...total, trades: 30 } })).includes('Too few'))
+  shows(strategyPage('#analytics/against-backtest', { ...results, backtest: null }), 'No backtest file yet')
+})
+
+test('strategy: drawdown', () => {
+  const html = strategyPage('#risk')
+  shows(html, 'Largest fall 2.80 USDT', 'Now below best by 2.80 USDT', 'Worst trade −2.80')
+  assert.equal(html.match(/<polyline[^>]+points="([^"]+)"/)[1], '0,0 200,0 400,100')
+})
+
+test('strategy: old data and problems are said on every page', () => {
+  for (const view of VIEWS) {
+    shows(strategyPage(view, { ...results, stale: true }), 'No new candle for more than 15 minutes')
+    shows(strategyPage(view, { ...results, problem: 'Hugging Face could not be read' }), 'Hugging Face could not be read', 'Showing data from 28 Dec, 12:02 IST')
+    assert.ok(!words(strategyPage(view)).includes('Showing data from'))
   }
+  shows(strategyPage('#live', { ...nothing, read_at: null, problem: 'no token' }), 'no token', 'Nothing has been read yet')
 })
 
-test('strategy: live performance shows its strip, tabs and positions', () => {
-  shows(strategyPage('#live'), 'Jane | Algo Analytics', 'NAV ₹12,47,850', 'Daily P&amp;L +₹18,250', 'Return +3.98%', 'Cash ₹2,15,420', 'Positions ₹10,32,430', 'Active 12', 'Total 127',
-    'Active Positions All Trades Closed Trades Executions Audit Log',
-    'Active MKT_Strategy_1 BANKNIFTY BUY ₹48,250 ₹48,890 25 +₹16,000 +3.2% A 09:15:23',
-    'Active MKT_Strategy_2 MIDCPNIFTY SELL ₹12,850 ₹12,920 100 -₹7,000 -2.1% C 12:30:18')
+test('strategy: files that have not arrived are named', () => {
+  shows(strategyPage('#live', { ...nothing, missing: ['gold/account.csv'] }), 'Not in the dataset yet: gold/account.csv')
 })
 
-test('strategy: analytics shows its strip, chart figures and side panels', () => {
-  shows(strategyPage('#analytics'), 'Jane | Algo Analytics', 'Total Return +24.78%', 'Annualized +18.45%', 'Sharpe 1.42', 'Sortino 1.85', 'Max DD -8.5%', 'Volatility 15.2%', 'Beta 0.85',
-    'Equity Curve Performance Metrics Benchmark Comparison Attribution Analysis', '1D 1W 1M 3M 1Y ALL', '₹12,47,850 Current NAV +₹2,47,850 Total P&amp;L', '127 Total Trades',
-    'Tracking Error: 5.2%', 'Information Ratio: 1.24', 'Correlation (NIFTY): 0.72', 'Downside Deviation: 9.8%', 'Grade A +₹1,85,450', 'Grade B +₹78,200', 'Grade C -₹15,800', '45 Avg Days/Trade', '-3 Worst Month', '67%', '₹3,250')
+test('strategy: with no dataset it says how to connect, and shows no numbers', () => {
+  const html = strategyPage('#live', { dataset: null })
+  shows(html, 'Not connected', '--gold-dataset')
+  assert.doesNotMatch(html, / USDT|<table|class="strip"/)
+  shows(strategyPage('#live', null), 'Loading')
+  shows(strategyPage('#live', { failed: 'The dashboard server did not answer' }), 'The dashboard server did not answer')
 })
 
-test('strategy: risk management shows its own menu, alerts and limits', () => {
-  shows(strategyPage('#risk'), 'Jane | Risk Management', 'Portfolio VaR -₹32,450', 'Current DD -2.4%', 'Position Size 82.7%', 'Drawdown Analysis Risk Controls VaR Analysis Stress Testing Correlation Matrix',
-    'Risk Controls Position Limits Loss Limits Exposure Limits Correlation Limits Settings Risk Parameters Alerts', '45 days Max Duration', '12 days Current Duration', 'VaR Threshold 99% VaR approaching limit',
-    'Calmar Ratio: 2.17', 'Position Exposure 82.7% Limit: 85%', 'Daily Loss Limit ₹12,450 Limit: ₹50,000', 'VaR Utilization ₹32,450', 'Sector Concentration 45%')
-})
-
-test('strategy: reports shows its own menu, filters and list', () => {
-  shows(strategyPage('#reports'), 'Jane | Report Center', 'Total Reports 247', 'Generated Today 12', 'Storage Used 2.4GB', 'Avg Gen Time 3.2s', 'All Reports Performance Risk Analysis Attribution Scheduled',
-    'Report Types Performance Reports Risk Reports Attribution Analysis Custom Reports Settings Templates Scheduling Distribution', 'Apply Filters',
-    'Monthly Performance Report - Dec 2024 Performance All Strategies Dec 2024 2024-12-31 23:59 Ready 2.4 MB View Download Share', 'Daily Trading Summary Summary MKT_Strategy_2 2024-12-31 Scheduled: 18:00 Generating - Cancel')
-})
-
-test('strategy: every link on every page leads somewhere with something to see', () => {
-  const seen = new Set()
-  const visit = (address) => {
-    if (seen.has(address)) return
-    seen.add(address)
-    const at = strategy.open(address)
-    assert.equal(`#${at.page}/${at.view}`, address)
-    const html = strategy.render(at)
-    assert.ok(!/undefined|NaN|\[object/.test(html), address)
-    assert.equal((html.match(/aria-current="page"/g) ?? []).length >= 1, true, `nothing is marked as open: ${address}`)
-    assert.match(html, /<table|class="chart/, address)
-    for (const [, next] of html.matchAll(/href="(#[^"]+)"/g)) visit(next)
-  }
-  visit('#live/active-positions')
-  assert.ok(seen.size > 30)
-})
-
-test('strategy: positions can be filtered by strategy, grade and symbol together', () => {
-  const symbols = (filters) => strategy.positions(filters).map((row) => row.symbol)
-  assert.equal(symbols({}).length, 5)
-  assert.deepEqual(symbols({ strategy: 'MKT_Strategy_2' }), ['FINNIFTY', 'MIDCPNIFTY'])
-  assert.deepEqual(symbols({ strategy: 'MKT_Strategy_1', grade: 'B' }), ['NIFTY', 'SENSEX'])
-  assert.deepEqual(symbols({ symbol: 'NIFTY' }), ['NIFTY'])
-  shows(strategyPage('#live', { filters: { strategy: 'MKT_Strategy_2', grade: 'B' } }), 'No positions match')
-})
-
-test('strategy: reports can be filtered by type, strategy, status and date', () => {
-  const names = (filters) => strategy.reports(filters).map((row) => row.name)
-  assert.equal(names({}).length, 4)
-  assert.deepEqual(names({ type: 'Risk' }), ['Risk Analysis - Weekly Summary'])
-  assert.deepEqual(names({ strategy: 'MKT_Strategy_2', status: 'Generating' }), ['Daily Trading Summary'])
-  assert.deepEqual(names({ from: '2024-12-30', to: '2024-12-30' }), ['Risk Analysis - Weekly Summary'])
-})
-
-test('strategy: the name leads back to the main dashboard', () => {
-  assert.match(strategyPage('#live'), /<a class="brand" href="\.\.\/"/)
-})
-
-test('strategy: chosen filters stay chosen', () => {
-  assert.match(strategyPage('#live', { filters: { grade: 'B' } }), /<option value="B" selected>/)
-  assert.match(strategyPage('#reports', { filters: { from: '2024-12-30' } }), /value="2024-12-30"/)
-})
-
-test('strategy: each range draws its own line, and marks its button', () => {
-  for (const [address, ranges, usual] of [['#analytics', ['1D', '1W', '1M', '3M', '1Y', 'ALL'], '1M'], ['#risk', ['1M', '3M', '1Y', 'ALL'], '3M']]) {
-    const lines = ranges.map((range) => strategyPage(address, { range }).match(/<polyline[^>]+points="([^"]+)"/)[1])
-    assert.equal(new Set(lines).size, ranges.length)
-    assert.match(strategyPage(address), new RegExp(`aria-pressed="true"[^>]*>${usual}<`))
-  }
+test('strategy: text from the files cannot become part of the page', () => {
+  const bad = '<img src=x onerror=alert(1)>"\''
+  const rows = { ...trade, trade_id: bad, setup: bad, side: bad, grade: bad, exit_reason: bad, reason: bad, exit_time: bad, entry_time: bad }
+  const nasty = { ...results, problem: bad, missing: [bad], stale: true, last_candle: bad, read_at: bad, trades: [rows], not_counted: [{ ...rows, status: bad }], by_setup: [{ ...total, setup: bad }],
+    curve: [{ time: bad, net: 1, drawdown: 0 }], signals: [{ time: bad, event: bad, side: bad, setup: bad, reason: bad, detail: bad, price: 1, stop: 1 }], account: { ...results.account, side: bad, time: bad }, backtest: { ...results.backtest, first: bad, last: bad } }
+  for (const view of VIEWS) assert.doesNotMatch(strategyPage(view, nasty), /<img/)
+  assert.doesNotMatch(strategyPage('#live', { failed: bad }), /<img/)
 })
 
 test('strategy: nothing needs inline styles or scripts, which the server refuses', () => {
-  for (const address of ['#live', '#analytics', '#risk', '#reports']) assert.doesNotMatch(strategyPage(address), /\sstyle=|\son\w+=|<script/)
+  for (const view of VIEWS) assert.doesNotMatch(strategyPage(view), /\sstyle=|\son\w+=|<script/)
 })
 
-test('strategy: it asks no server for anything', () => {
+test('strategy: it asks only our own server, and there is no sample data left', () => {
   const folder = new URL('../openbb_vahan/openbb_vahan/static/strategy/', import.meta.url)
-  for (const file of readdirSync(folder)) assert.doesNotMatch(readFileSync(new URL(file, folder), 'utf8'), /fetch\(|XMLHttpRequest|WebSocket|EventSource|\/api\/|https?:/, file)
+  const files = readdirSync(folder)
+  assert.ok(!files.includes('data.js'))
+  for (const file of files) assert.doesNotMatch(readFileSync(new URL(file, folder), 'utf8'), /XMLHttpRequest|WebSocket|EventSource|https?:|BANKNIFTY|₹/, file)
+})
+
+test('strategy: every link leads somewhere with something to see, and the name leads back', () => {
+  assert.match(strategyPage('#live'), /<a class="brand" href="\.\.\/"/)
+  const links = new Set(VIEWS.flatMap((view) => [...strategyPage(view).matchAll(/href="(#[^"]+)"/g)].map((m) => m[1])))
+  assert.deepEqual([...links].sort(), [...VIEWS].sort())
+  for (const link of links) {
+    assert.equal(`#${strategy.open(link).page}/${strategy.open(link).view}`, link)
+    assert.match(strategyPage(link), new RegExp(`href="${link}" aria-current="page"`))
+  }
+})
+
+test('strategy: before the first upload it waits, and does not say that trading stopped', () => {
+  const empty = { ...nothing, stale: true, last_candle: null, missing: ['gold/account.csv', 'gold/timing.csv'] }
+  for (const view of VIEWS) {
+    const html = strategyPage(view, empty)
+    shows(html, 'Waiting for data from the gold server')
+    assert.doesNotMatch(html, /may have stopped|Not in the dataset yet|No account data|No finished trades/)
+  }
+  shows(strategyPage('#live', { ...empty, problem: 'Hugging Face could not be read' }), 'Hugging Face could not be read')
+  shows(strategyPage('#live', { ...empty, read_at: null, problem: 'no token' }), 'Nothing has been read yet')
+})
+
+test('strategy: the whole demo account is shown apart from the strategy result, with or without a position', () => {
+  for (const change of [{}, { side: 'flat', qty: 0 }, { side: null }]) {
+    shows(strategyPage('#live', { ...results, account: { ...results.account, ...change, equity: 12345.67 } }), 'Whole demo account: 12,345.67 USD. It also holds other coins, so it is not the strategy’s result.')
+  }
+  shows(strategyPage('#live', { ...results, account: { ...results.account, equity: null } }), 'Whole demo account: –')
+})
+
+test('strategy: funding paid is a minus and funding received a plus', () => {
+  shows(strategyPage('#live/closed-trades', { ...results, trades: [{ ...trade, funding: -0.05 }] }), '+3.20 +0.05')
+})
+
+test('strategy: a fee that came back is not shown as a cost', () => {
+  shows(strategyPage('#live/closed-trades', { ...results, trades: [{ ...trade, fees: -0.8 }] }), '+4.00 −0.80')
 })

@@ -25,6 +25,7 @@ from openbb_vahan.client import IST
 from openbb_vahan.cloud import CloudCopy, cache_folder, is_dataset_name
 from openbb_vahan.feed import Feed
 from openbb_vahan.feeds import FEEDS
+from openbb_vahan.gold import GoldResults
 from openbb_vahan.insights import Archive
 from openbb_vahan.vahan_feed import VAHAN
 
@@ -52,12 +53,16 @@ def _state(archive: Archive) -> dict[str, Any]:
         return {"status": None, "problem": str(e)}
 
 
-def _routes(feeds: dict[str, Feed], archives: dict[str, Archive]) -> APIRouter:
+def _routes(feeds: dict[str, Feed], archives: dict[str, Archive], gold: GoldResults | None) -> APIRouter:
     api = APIRouter(prefix="/api")
 
     @api.get("/feeds")
     def feed_list() -> list[dict[str, Any]]:
         return [{"id": key, **feed.page, **_state(archives[key])} for key, feed in feeds.items()]
+
+    @api.get("/gold")
+    def gold_results() -> dict[str, Any]:
+        return gold.view(datetime.now(IST)) if gold else {"dataset": None}
 
     @api.get("/runs")
     def runs(archive: Chosen) -> list[dict[str, Any]]:
@@ -104,8 +109,12 @@ def _answer_with(status: int) -> Callable[[Request, Exception], JSONResponse]:
     return handler
 
 
-def create_app(root: Path, feeds: dict[str, Feed] = FEEDS, cloud: CloudCopy | None = None) -> FastAPI:
-    """The dashboard for one archive folder, filled from Hugging Face if `cloud` is given."""
+def create_app(root: Path, feeds: dict[str, Feed] = FEEDS, cloud: CloudCopy | None = None,
+               gold: GoldResults | None = None) -> FastAPI:
+    """The dashboard for one archive folder, filled from Hugging Face if `cloud` is given.
+
+    `gold` adds our paper trading results to the Strategy Analytics page.
+    """
     # Windows can have .js registered as plain text, which browsers refuse to run.
     mimetypes.add_type("text/javascript", ".js")
     app = FastAPI(title="AsOfData dashboard", docs_url=None, redoc_url=None, openapi_url=None)
@@ -123,7 +132,7 @@ def create_app(root: Path, feeds: dict[str, Feed] = FEEDS, cloud: CloudCopy | No
         return response
 
     app.state.archives = {key: Archive(root, feed, cloud) for key, feed in feeds.items()}
-    app.include_router(_routes(feeds, app.state.archives))
+    app.include_router(_routes(feeds, app.state.archives, gold))
     app.mount("/", StaticFiles(directory=STATIC, html=True))
     return app
 
@@ -134,17 +143,21 @@ def main(argv: list[str] | None = None) -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--data-dir", type=Path, help="folder that holds the archive")
     source.add_argument("--hf-dataset", metavar="OWNER/NAME", help="Hugging Face dataset that holds the archive")
+    parser.add_argument("--gold-dataset", metavar="OWNER/NAME", help="private Hugging Face dataset with our gold paper trading results")
     parser.add_argument("--port", type=int, default=PORT)
     args = parser.parse_args(argv)
     if args.hf_dataset and not is_dataset_name(args.hf_dataset):
         parser.error("--hf-dataset must look like OWNER/NAME")
+    if args.gold_dataset and not is_dataset_name(args.gold_dataset):
+        parser.error("--gold-dataset must look like OWNER/NAME")
+    gold = GoldResults(args.gold_dataset, cache_folder(args.gold_dataset)) if args.gold_dataset else None
     try:
         if args.hf_dataset:
             print(f"Loading records from {args.hf_dataset}. The first time takes longest.")
             cloud = CloudCopy(args.hf_dataset, cache_folder(args.hf_dataset))
-            app = create_app(cloud.folder, cloud=cloud)
+            app = create_app(cloud.folder, cloud=cloud, gold=gold)
         else:
-            app = create_app(args.data_dir)
+            app = create_app(args.data_dir, gold=gold)
     except ArchiveError as e:
         print(e, file=sys.stderr)
         return 1

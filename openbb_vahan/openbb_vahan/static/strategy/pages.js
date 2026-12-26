@@ -1,143 +1,164 @@
 // Builds each Strategy Analytics page as text, so it can be tested without a browser.
-import * as data from './data.js'
+// The numbers come from our own server, which reads them from the results dataset. Unknown is a dash, never zero.
 
-const esc = (text) => String(text).replace(/[&<>"]/g, (mark) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[mark])
+const esc = (text) => String(text).replace(/[&<>"']/g, (mark) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[mark])
 const each = (list, draw) => list.map(draw).join('')
 const slug = (label) => label.toLowerCase().replace(/[^a-z0-9]+/g, '-')
+const ENOUGH_TRADES = 30 // below this, demo and backtest averages say little
+
+// ---- Numbers and times --------------------------------------------------------------------------
+
+const known = (value) => value !== null && value !== undefined
+const digits = (value, places) => Math.abs(value).toLocaleString('en-US', { minimumFractionDigits: places, maximumFractionDigits: places })
+const rounded = (value) => (known(value) ? Math.round(value * 100) / 100 : null)
+
+/** An amount with its sign, to two places. */
+export const money = (value) => (known(value) ? `${rounded(value) > 0 ? '+' : rounded(value) < 0 ? '−' : ''}${digits(value, 2)}` : '–')
+/** A price or size, as given. */
+export const plain = (value) => (known(value) ? value.toLocaleString('en-US', { maximumFractionDigits: 4 }) : '–')
+const amount = (value) => (known(value) ? money(value).replace('+', '') : '–') // a cost: no plus sign
+const usdt = (text) => (text === '–' ? text : `${text} USDT`)
+const percent = (value) => (known(value) ? `${Math.round(value * 100)}%` : '–')
+const tone = (value) => (rounded(value) > 0 ? 'good' : rounded(value) < 0 ? 'bad' : '')
+const coloured = (value, text = money(value)) => `<b class="${tone(value)}">${text}</b>`
+const perTrade = (value, trades) => (known(value) && trades ? value / trades : null)
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const day = (text) => {
+  const found = /^\d{4}-(\d\d)-(\d\d)/.exec(text)
+  return found ? `${Number(found[2])} ${MONTHS[found[1] - 1]}` : esc(text)
+}
+// The files hold IST without saying so, so the text is used as it is and never turned into another time zone.
+const when = (text) => (!text ? '–' : /^\d{4}-\d\d-\d\d \d\d:\d\d/.test(text) ? `${day(text)}, ${text.slice(11, 16)}` : esc(text))
+const whenIst = (text) => (text ? `${when(text)} IST` : '–')
+const side = (text) => (text ? esc(text[0].toUpperCase() + text.slice(1)) : '–')
+const word = (text) => (text ? esc(text) : '–')
 
 // ---- Pieces -------------------------------------------------------------------------------------
 
-const TONES = {
-  Active: 'good', Ready: 'good', Filled: 'good', OK: 'good', Performance: 'good',
-  Generating: 'warn', Pending: 'warn', Warning: 'warn', Paused: 'warn', Attribution: 'warn', Risk: 'bad', Summary: 'info', Closed: 'info',
+const pill = (text, look) => `<span class="pill ${look}">${text}</span>`
+const grid = (columns, rows, none) => (rows.length
+  ? `<div class="scroll"><table class="rows"><thead><tr>${each(columns, (c) => `<th scope="col">${c}</th>`)}</tr></thead><tbody>${each(rows, (cells) => `<tr>${each(cells, (cell) => `<td>${cell}</td>`)}</tr>`)}</tbody></table></div>`
+  : `<p class="empty">${none}</p>`)
+const tiles = (rows) => `<dl class="tiles">${each(rows, ([name, value, look = '']) => `<div><dt>${name}</dt> <dd class="${look}">${value}</dd></div>`)}</dl>`
+const body = (content) => `<section class="body dark">${content}</section>`
+const part = (title, content) => `<section class="part"><h2>${title}</h2>${content}</section>`
+const NO_TRADES = 'No finished trades yet'
+
+/** One step per trade across a box 400 wide and 100 high. `top` and `bottom` are the values at its edges. */
+function line(title, look, from, values, notes) {
+  const all = [...from, ...values]
+  const top = Math.max(0, ...all)
+  const bottom = Math.min(0, ...all)
+  const x = (i) => Number(((400 * i) / Math.max(1, all.length - 1)).toFixed(2))
+  const y = (value) => Number((top === bottom ? 50 : (100 * (top - value)) / (top - bottom)).toFixed(2))
+  const width = 400 / all.length
+  return `<div class="chart ${look}"><p>${money(top)}</p><svg viewBox="0 0 400 100" preserveAspectRatio="none" role="img" aria-label="${title}">
+    <line x1="0" x2="400" y1="${y(0)}" y2="${y(0)}" vector-effect="non-scaling-stroke"/>
+    <polyline vector-effect="non-scaling-stroke" points="${all.map((value, i) => `${x(i)},${y(value)}`).join(' ')}"/>
+    ${each(notes, (note, i) => `<rect x="${Math.min(x(i + from.length) - width / 2, 400 - width / 2)}" y="0" width="${width}" height="100"><title>${note}</title></rect>`)}</svg><p>${money(bottom)}</p></div>`
 }
-const GRADE_TONES = { A: 'good', B: 'warn', C: 'bad' }
-const pill = (text, tone = TONES[text]) => `<span class="pill ${tone}">${esc(text)}</span>`
-const grade = (letter) => `<span class="grade ${GRADE_TONES[letter]}">${letter}</span>`
-const bar = (share, tone, label) => `<progress class="${tone}" max="100" value="${share}" aria-label="${esc(label)}"></progress>`
-const strong = (text) => `<b>${esc(text)}</b>`
-
-const grid = (name, columns, rows, none) => `<div class="scroll"><table class="${name}"><thead><tr>${each(columns, (c) => `<th scope="col">${esc(c)}</th>`)}</tr></thead><tbody>${
-  rows.length ? each(rows, (cells) => `<tr>${each(cells, (cell) => `<td>${cell}</td>`)}</tr>`) : `<tr><td class="none" colspan="${columns.length}">${none}</td></tr>`}</tbody></table></div>`
-
-const CELLS = { Status: (text) => pill(text), Type: (text) => (text in TONES ? pill(text) : esc(text)), Grade: grade, Symbol: strong, Side: strong }
-const plain = ({ columns, rows }) => () => `<section class="body dark">${grid('rows', columns, rows.map((row) => row.map((cell, i) => (CELLS[columns[i]] ?? esc)(cell))))}</section>`
-
-const select = (name, all, values, picked) => `<select id="${name}" name="${name}"><option value="">${all}</option>${each(values, (v) => `<option value="${v}"${v === picked ? ' selected' : ''}>${v}</option>`)}</select>`
-const card = (title, content) => `<section class="card"><h3>${esc(title)}</h3>${content}</section>`
-const facts = (rows) => `<dl class="facts">${each(rows, ([name, value]) => `<div><dt>${esc(name)}:</dt> <dd>${value}</dd></div>`)}</dl>`
 
 // ---- Live performance ---------------------------------------------------------------------------
 
-const matches = (row, wanted) => Object.entries(wanted).every(([key, value]) => !value || row[key] === value)
-const distinct = (rows, key) => [...new Set(rows.map((row) => row[key]))].sort()
-
-export const positions = ({ strategy, grade, symbol }) => data.POSITIONS.filter((row) => matches(row, { strategy, grade, symbol }))
-
-function drawPositions({ filters }) {
-  const choice = (name, label, all) => `<label for="${name}">${label}:</label>${select(name, all, distinct(data.POSITIONS, name), filters[name])}`
-  return `<section class="body dark"><form class="filters" data-apply="now">${choice('strategy', 'Strategy', 'All Strategies')}${choice('grade', 'Grade', 'All Grades')}${choice('symbol', 'Symbol', 'All Symbols')}</form>${
-    grid('positions', ['Status', 'Strategy', 'Symbol', 'Side', 'Entry Price', 'Current Price', 'Position Size', 'Unrealized P&L', '% P&L', 'Grade', 'Entry Time', 'Progress'],
-      positions(filters).map((p) => [pill('Active'), p.strategy, strong(p.symbol), strong(p.side), p.entry, p.current, p.size, p.pnl, p.change, grade(p.grade), p.time, bar(p.progress, 'info', `${p.symbol} progress`)]),
-      'No positions match these filters.')}</section>`
+function openPosition({ account }) {
+  if (!account) return body('<p class="empty">No account data yet</p>')
+  const partly = account.status === 'ok' ? '' : '<p class="note">Some values could not be read from Bybit. They are shown as a dash.</p>'
+  const asOf = `<p class="note">Whole demo account: ${known(account.equity) ? `${digits(account.equity, 2)} USD` : '–'}. It also holds other coins, so it is not the strategy’s result.</p><p class="note">As of ${whenIst(account.time)}</p>`
+  if (!account.side) return body(`<p class="empty">Bybit did not give the position</p>${partly}${asOf}`)
+  if (account.side === 'flat') return body(`<p class="empty">No open position</p>${partly}${asOf}`)
+  return body(`<h2 class="holding">${side(account.side)} ${plain(account.qty)} PAXG</h2>${tiles([
+    ['Entry', plain(account.avg_entry)], ['Price', plain(account.price)], ['Stop', plain(account.stop)],
+    ['Open profit or loss', usdt(money(account.open_pnl)), tone(account.open_pnl)],
+    ['If the stop is hit', usdt(money(account.at_stop)), tone(account.at_stop)],
+  ])}${partly}<p class="note">“If the stop is hit” is before fees, at the stop’s own price. A fast market can fill it at a worse one.</p>${asOf}`)
 }
+
+const closedTrades = ({ trades }) => body(grid(
+  ['Entry', 'Exit', 'Setup', 'Side', 'Grade', 'Quantity', 'Entry price', 'Exit price', 'Exit reason', 'Gross', 'Fees', 'Net after fees', 'Funding (estimate)'],
+  trades.map((t) => [when(t.entry_time), when(t.exit_time), word(t.setup), side(t.side), word(t.grade), plain(t.qty), plain(t.entry), plain(t.exit), word(t.exit_reason), money(t.gross), amount(t.fees), coloured(t.net), money(known(t.funding) ? -t.funding : null)]),
+  NO_TRADES) + (trades.length ? '<p class="note">Times are IST and money is USDT, from Bybit’s own fills. Net does not include funding: a minus was paid, a plus was received.</p>' : ''))
+
+const REASONS = { not_filled: 'Not filled', incomplete: 'Incomplete' }
+const notCounted = ({ not_counted: rows }) => body(grid(['Signal', 'Setup', 'Side', 'Status', 'Why'],
+  rows.map((t) => [esc(t.trade_id), word(t.setup), side(t.side), pill(REASONS[t.status] ?? esc(t.status), 'warn'), word(t.reason)]), 'Nothing left out'))
+
+const signals = ({ signals: rows }) => body(grid(['Time', 'Event', 'Setup', 'Side', 'Price', 'Stop', 'Reason', 'Details'],
+  rows.map((s) => [when(s.time), `<b>${esc(s.event)}</b>`, word(s.setup), side(s.side), plain(s.price), plain(s.stop), word(s.reason), `<span class="wrap">${word(s.detail)}</span>`]), 'No signals yet'))
 
 // ---- Analytics and risk -------------------------------------------------------------------------
 
-function chart({ usual, height, tone, title, label, figures, lines }, range = usual) {
-  const points = lines[range]
-  return `<section class="part"><div class="chart-head"><h2>${title}</h2>${each(Object.keys(lines), (r) => `<button id="range-${r}" type="button" data-range="${r}" aria-pressed="${r === range}">${r}</button>`)}</div>
-    <div class="chart-frame"><div class="chart ${tone}"><dl class="figures">${each(figures, ([value, name]) => `<div><dd>${value}</dd> <dt>${esc(name)}</dt></div>`)}</dl><p>${label}</p>
-    <svg viewBox="0 0 400 ${height}" preserveAspectRatio="none" role="img" aria-label="${title}, ${range}"><defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient></defs>
-    <polygon fill="url(#fade)" points="${points} 400,${height} 0,${height}"/><polyline vector-effect="non-scaling-stroke" points="${points}"/></svg></div></div></section>`
+function profit({ curve, total }) {
+  if (!curve.length) return body(`<p class="empty">${NO_TRADES}</p>`)
+  return part('Profit after fees, trade by trade (USDT)', line('Profit after fees, trade by trade', 'good', [0], curve.map((p) => p.net), curve.map((p) => `${when(p.time)}: ${money(p.net)} USDT`)))
+    + part('Totals', tiles([
+      ['Gross', usdt(money(total.gross)), tone(total.gross)], ['Fees', usdt(amount(total.fees))], ['Average trade', usdt(money(total.average)), tone(total.average)],
+      ['Best trade', money(total.best), tone(total.best)], ['Worst trade', money(total.worst), tone(total.worst)], ['Profit factor', amount(total.profit_factor)],
+    ]))
 }
 
-const columns = (main, side) => `<div class="columns"><div>${main}</div><aside>${side}</aside></div>`
-const numbers = (name, rows) => `<div class="${name}">${each(rows, ([value, label]) => `<div><strong>${value}</strong> <span>${label}</span></div>`)}</div>`
+const bySetup = ({ by_setup: rows }) => body(grid(['Setup', 'Trades', 'Win rate', 'Net after fees', 'Average trade'],
+  rows.map((s) => [word(s.setup), s.trades, percent(s.win_rate), coloured(s.net), coloured(s.average)]), NO_TRADES))
 
-const drawEquity = ({ range }) => columns(
-  `${chart(data.EQUITY, range)}<section class="part"><h2>Performance Analysis</h2>${numbers('tiles', data.PERFORMANCE)}</section>`,
-  card('Risk Analysis', facts(data.RISK_ANALYSIS))
-  + card('Performance Attribution', `<ul class="grades">${each(data.GRADES, ([letter, value]) => `<li>${pill(`Grade ${letter}`, GRADE_TONES[letter])} <b>${value}</b></li>`)}</ul>${bar(75, 'good', 'Share of profit from grade A')}`)
-  + card('Time Analysis', numbers('times', data.TIME_ANALYSIS))
-  + card('Strategy Breakdown', facts(data.STRATEGY_SPLIT)))
-
-const correlationTone = (value) => (value === 1 ? 'bad' : value > 0.7 ? 'warn' : 'good')
-const correlation = () => `<table class="matrix"><tbody>${each(data.CORRELATION, (row, at) => `<tr>${each(row, (cell, i) => (at && i ? `<td class="${correlationTone(cell)}">${cell.toFixed(2)}</td>` : `<th scope="${at ? 'row' : 'col'}">${cell}</th>`))}</tr>`)}</tbody></table>`
-const limits = () => `<section class="part"><h2>Risk Monitoring &amp; Controls</h2><div class="limits">${each(data.LIMITS, ([name, value, limit, share, tone]) => `<div class="limit ${tone}"><h3>${name}</h3><strong>${value}</strong> <span>Limit: ${limit}</span>${bar(share, tone, name)}</div>`)}</div></section>`
-const riskSide = () => card('Risk Alerts', each(data.ALERTS, ([title, text]) => `<div class="alert"><h4>${title}</h4> <p>${text}</p></div>`)) + card('Risk Metrics', facts(data.RISK_METRICS)) + card('Asset Correlation', correlation())
-
-// ---- Reports ------------------------------------------------------------------------------------
-
-export const reports = ({ type, strategy, status, from, to }) => data.REPORTS.filter((row) => matches(row, { type, strategy, status }) && (!from || row.date >= from) && (!to || row.date <= to))
-
-const action = (name) => `<button type="button" data-action="${name}">${name}</button>`
-
-// A tab for one type, or one status, has already made that choice.
-const drawReports = (fixed = {}) => ({ filters }) => {
-  const field = (label, name, control) => `<div class="field"><label for="${name}">${label}</label>${control}</div>`
-  const choice = (label, name, all) => (name in fixed ? '' : field(label, name, select(name, all, distinct(data.REPORTS, name).filter((v) => v !== all), filters[name])))
-  const day = (label, name, usual) => field(label, name, `<input id="${name}" name="${name}" type="date" value="${esc(filters[name] ?? usual)}">`)
-  return `<form class="report-filters">${choice('Report Type', 'type', 'All Types')}${choice('Strategy', 'strategy', 'All Strategies')}${day('Date From', 'from', '2024-01-01')}${day('Date To', 'to', '2024-12-31')}${choice('Status', 'status', 'All Status')}<button id="apply" class="apply" type="submit">Apply Filters</button></form><section class="body">${
-    grid('reports', ['Report Name', 'Type', 'Strategy', 'Period', 'Generated', 'Status', 'Size', 'Actions'],
-      reports({ ...filters, ...fixed }).map((r) => [strong(r.name), pill(r.type), r.strategy, r.period, r.generated, pill(r.status), r.size, `<div class="actions">${r.status === 'Ready' ? ['View', 'Download', 'Share'].map(action).join(' ') : action('Cancel')}</div>`]),
-      'No reports match these filters.')}</section>`
+function againstBacktest({ total, backtest }) {
+  if (!backtest) return body('<p class="empty">No backtest file yet</p>')
+  const both = (label, show) => [label, show(total), show(backtest)]
+  const few = total.trades < ENOUGH_TRADES ? `<p class="note">Too few demo trades to compare. Wait for at least ${ENOUGH_TRADES}.</p>` : ''
+  return body(`${few}${grid(['Measure', 'Demo', `Backtest ${day(backtest.first)} to ${day(backtest.last)} ${esc(backtest.last.slice(0, 4))}`], [
+    both('Net per trade', (r) => coloured(r.average)), both('Gross per trade', (r) => money(perTrade(r.gross, r.trades))),
+    both('Fees per trade', (r) => amount(perTrade(r.fees, r.trades))), both('Win rate', (r) => percent(r.win_rate)),
+    both('Trades', (r) => r.trades), both('Total net', (r) => coloured(r.net)),
+  ])}<p class="note">USDT, after fees and before funding, on both sides. The periods differ, so compare the averages, not the totals.</p>`)
 }
 
-// ---- The four pages, their tabs and their menus ---------------------------------------------------
+function drawdown({ curve, total }) {
+  if (!curve.length) return body(`<p class="empty">${NO_TRADES}</p>`)
+  return part('Below the best profit so far (USDT)', line('Below the best profit so far', 'bad', [0], curve.map((p) => p.drawdown), curve.map((p) => `${when(p.time)}: ${money(p.drawdown)} USDT`)))
+    + part('Losses', tiles([['Largest fall', usdt(amount(total.max_drawdown))], ['Now below best by', usdt(amount(-curve.at(-1).drawdown))], ['Worst trade', money(total.worst), tone(total.worst)]]))
+}
 
-const tables = (list) => Object.fromEntries(Object.entries(list).map(([label, table]) => [label, plain(table)]))
-const TRADING = { Trading: ['Strategies', 'Signals', 'Conditional', 'Accounts'], Settings: ['Preferences', 'Users'] }
+// ---- The pages and their tabs -------------------------------------------------------------------
 
 const PAGES = {
-  live: { label: 'Live Performance', role: 'Algo Analytics', menu: TRADING, tabs: { 'Active Positions': drawPositions, ...tables(data.LIVE_TABLES) }, more: tables(data.TRADING_TABLES) },
-  analytics: { label: 'Analytics', role: 'Algo Analytics', menu: TRADING, tabs: { 'Equity Curve': drawEquity, ...tables(data.ANALYTICS_TABLES) }, more: tables(data.TRADING_TABLES) },
-  risk: {
-    label: 'Risk Management', role: 'Risk Management',
-    menu: { 'Risk Controls': ['Position Limits', 'Loss Limits', 'Exposure Limits', 'Correlation Limits'], Settings: ['Risk Parameters', 'Alerts'] },
-    tabs: {
-      'Drawdown Analysis': ({ range }) => columns(chart(data.DRAWDOWN, range) + limits(), riskSide()),
-      'Risk Controls': () => columns(limits() + plain(data.RISK_TABLES['Exposure Limits'])(), riskSide()),
-      'VaR Analysis': plain(data.RISK_TABLES['VaR Analysis']), 'Stress Testing': plain(data.RISK_TABLES['Stress Testing']),
-      'Correlation Matrix': () => `<section class="body dark">${correlation()}</section>`,
-    },
-    more: tables(data.RISK_TABLES),
-  },
-  reports: {
-    label: 'Reports', role: 'Report Center',
-    menu: { 'Report Types': ['Performance Reports', 'Risk Reports', 'Attribution Analysis', 'Custom Reports'], Settings: ['Templates', 'Scheduling', 'Distribution'] },
-    tabs: {
-      'All Reports': drawReports(), Performance: drawReports({ type: 'Performance' }), 'Risk Analysis': drawReports({ type: 'Risk' }),
-      Attribution: drawReports({ type: 'Attribution' }), Scheduled: drawReports({ status: 'Generating' }),
-    },
-    more: {
-      'Performance Reports': drawReports({ type: 'Performance' }), 'Risk Reports': drawReports({ type: 'Risk' }),
-      'Attribution Analysis': drawReports({ type: 'Attribution' }), 'Custom Reports': drawReports({ type: 'Summary' }), ...tables(data.REPORT_TABLES),
-    },
-  },
+  live: { label: 'Live Performance', tabs: { 'Open Position': openPosition, 'Closed Trades': closedTrades, 'Not Counted': notCounted, Signals: signals } },
+  analytics: { label: 'Analytics', tabs: { Profit: profit, 'By Setup': bySetup, 'Against Backtest': againstBacktest } },
+  risk: { label: 'Risk Management', tabs: { Drawdown: drawdown } },
 }
 
-const views = ({ tabs, menu }) => [...Object.keys(tabs), ...Object.values(menu).flat()]
-
-/** What an address such as #risk/stress-testing asks for. Anything unknown opens the first page or tab. */
+/** What an address such as #analytics/by-setup asks for. Anything unknown opens the first page or tab. */
 export function open(address) {
   const [asked, view] = address.replace(/^#/, '').split('/')
   const page = Object.hasOwn(PAGES, asked) ? asked : 'live'
-  const all = views(PAGES[page]).map(slug)
-  return { page, view: all.includes(view) ? view : all[0], filters: {} }
+  const all = Object.keys(PAGES[page].tabs).map(slug)
+  return { page, view: all.includes(view) ? view : all[0] }
 }
 
-export function render(state) {
+// Without a single candle, the server has not sent anything yet.
+const waiting = (data) => !data.last_candle
+const alert = (text) => `<p class="alert">${text}</p>`
+const alerts = (data) => (data.problem ? alert(`${esc(data.problem)}. ${data.read_at ? `Showing data from ${whenIst(data.read_at)}.` : 'Nothing has been read yet.'}`) : '')
+  + (data.stale && data.read_at && !waiting(data) ? alert('No new candle for more than 15 minutes. The trading program may have stopped.') : '')
+  + (data.missing.length && data.read_at && !waiting(data) ? `<p class="note">Not in the dataset yet: ${data.missing.map(esc).join(', ')}</p>` : '')
+
+const strip = ({ total, account, last_candle: last }) => `<dl class="strip">${each([
+  ['Net after fees', usdt(money(total.net)), tone(total.net)], ['Finished trades', total.trades], ['Win rate', percent(total.win_rate)],
+  ['Today', usdt(money(account?.today_pnl)), tone(account?.today_pnl)], ['Last candle', whenIst(last)],
+], ([name, value, look = '']) => `<div><dt>${name}</dt> <dd class="${look}">${value}</dd></div>`)}</dl>`
+
+function message(data) {
+  if (!data) return 'Loading…'
+  if (data.failed) return esc(data.failed)
+  return 'Not connected. Start the dashboard with --gold-dataset OWNER/NAME to see the gold paper trading results.'
+}
+
+export function render(state, data) {
   const page = PAGES[state.page]
-  const view = views(page).find((label) => slug(label) === state.view)
-  const inTabs = Object.hasOwn(page.tabs, view)
+  const views = Object.keys(page.tabs)
+  const view = views.find((label) => slug(label) === state.view)
   const link = (address, label, here) => `<a href="#${address}"${here ? ' aria-current="page"' : ''}>${label}</a>`
-  const group = (title, links) => `<h2>${title}</h2>${links}`
-  const firstOf = (id) => `${id}/${slug(Object.keys(PAGES[id].tabs)[0])}`
-  const draw = inTabs ? page.tabs[view] : page.more[view]
-  return `<header class="top"><a class="brand" href="../" title="Back to the AsOfData dashboard"><span class="logo">SA</span> <span>Strategy Analytics</span></a><p><span class="live" title="Sample data only. Nothing here is live.">Live Trading</span> <span class="who">Jane | ${page.role}</span></p></header>
-  <nav class="menu" aria-label="Pages">${group('Dashboard', each(Object.entries(PAGES), ([id, { label }]) => link(firstOf(id), label, inTabs && id === state.page)))}${
-    each(Object.entries(page.menu), ([title, labels]) => group(title, each(labels, (label) => link(`${state.page}/${slug(label)}`, label, label === view))))}</nav>
-  <main><dl class="strip">${each(data.STRIPS[state.page], ([name, value, tone = '']) => `<div><dt>${esc(name)}</dt> <dd class="${tone}">${value}</dd></div>`)}</dl>
-  <nav class="tabs" aria-label="Tabs">${each(Object.keys(page.tabs), (label) => `${link(`${state.page}/${slug(label)}`, label, label === view)} `)}</nav>${draw(state)}</main>`
+  const menu = each(Object.entries(PAGES), ([id, { label, tabs }]) => link(`${id}/${slug(Object.keys(tabs)[0])}`, label, id === state.page))
+  const tabs = `<nav class="tabs" aria-label="Tabs">${each(views, (label) => link(`${state.page}/${slug(label)}`, label, label === view))}</nav>`
+  return `<header class="top"><a class="brand" href="../" title="Back to the AsOfData dashboard"><span class="logo">SA</span> <span>Strategy Analytics</span></a><p><span>Gold · PAXGUSDT · Bybit</span> ${pill('Demo account', 'warn')}</p></header>
+  <nav class="menu" aria-label="Pages"><h2>Dashboard</h2>${menu}</nav>
+  <main>${data?.dataset ? `${strip(data)}${tabs}${alerts(data)}${waiting(data) ? body('<p class="empty">Waiting for data from the gold server</p>') : page.tabs[view](data)}` : `${tabs}${body(`<p class="empty">${message(data)}</p>`)}`}</main>`
 }

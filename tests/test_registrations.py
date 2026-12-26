@@ -75,7 +75,7 @@ def test_rollup_adds_up_a_parents_makers():
     assert {r.name for r in out} == {"Maruti Suzuki India Limited (all mapped makers)"}
 
 
-@pytest.mark.parametrize("unsure", ["MAHINDRA GUJARAT TRACTOR LIMITED", "TATA MOTORS LTD"])
+@pytest.mark.parametrize("unsure", ["MAHINDRA GUJARAT TRACTOR LIMITED", "HARLEY DAVIDSON (IMPORTER: HERO MOTOCORP)"])
 def test_rollup_is_partial_when_any_part_is_unverified(unsure):
     symbol = maker_map()[unsure][-1]["nse_symbol"]
     sure = [n for n, [*_, r] in maker_map().items() if r["nse_symbol"] == symbol and r["verified"] == "yes"]

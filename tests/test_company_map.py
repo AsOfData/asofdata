@@ -40,6 +40,13 @@ def test_a_name_belongs_to_the_company_it_had_on_that_day():
     assert link_on(maker_map(), TATA, date(2003, 1, 1))["isin"] == "INE155A01022"
 
 
+def test_both_tata_links_are_checked_and_say_what_the_name_counts():
+    before, after = maker_map()[TATA]
+    assert (before["verified"], after["verified"]) == ("yes", "yes")
+    assert "trucks and buses" in before["note"]  # so a fall at TMPV in October 2025 is not read as weaker car sales
+    assert "trucks and buses" in after["note"]
+
+
 def test_a_name_without_dates_always_belongs_to_its_company():
     for day in (date(2003, 1, 1), date(2026, 12, 26)):
         assert link_on(maker_map(), ASHOK, day)["nse_symbol"] == "ASHOKLEY"

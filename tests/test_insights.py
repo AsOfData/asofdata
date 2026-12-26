@@ -20,7 +20,7 @@ from openbb_vahan.vahan_feed import daily_tables
 MARUTI = "MARUTI SUZUKI INDIA LTD"
 OLD_MARUTI = "MARUTI UDYOG LTD"
 ASHOK = "ASHOK LEYLAND LTD"
-TATA = "TATA MOTORS LTD"  # its mapping is only partly verified
+UNSURE = "MAHINDRA GUJARAT TRACTOR LIMITED"  # its mapping is not verified
 
 
 def year_of(november, december=0, before=100):
@@ -146,8 +146,8 @@ def test_january_compares_with_december_of_last_year(tmp_path, monkeypatch):
 
 
 def test_unverified_company_match_is_flagged(tmp_path, monkeypatch):
-    save(monkeypatch, tmp_path, at(13), {("maker", 2026): {TATA: year_of(200)}})
-    assert company(Archive(tmp_path).overview(at(13)), "TMCV")["needs_check"] is True
+    save(monkeypatch, tmp_path, at(13), {("maker", 2026): {UNSURE: year_of(200)}})
+    assert company(Archive(tmp_path).overview(at(13)), "M&M")["needs_check"] is True
 
 
 def test_company_page_leads_from_the_number_to_its_file(root):

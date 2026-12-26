@@ -118,7 +118,7 @@ Rows carry no stock symbols or ISINs. Those change with mergers and renames, so 
 ## Known gaps (next work)
 
 - **M&M mixes products.** M&M's rollup combines tractors, SUVs and three-wheelers. It needs a split by vehicle category before it is comparable to reported segment volumes.
-- **TATA MOTORS LTD history.** Until the demerger of 1 October 2025 this name was the company now listed as TMPV, so its earlier months count for TMPV and later ones for TMCV. TMPV's own series therefore drops in October 2025. Both rows stay marked `partial` until someone checks them.
+- **TATA MOTORS LTD changes company.** Until the demerger of 1 October 2025 this name was the company now listed as TMPV, so its earlier months count for TMPV and later ones for TMCV. [Tata's filing](https://tata.cars/content/dam/tml/pv/investors/2025/governance-regulatory-information/intimation-to-stock-exchanges/NSEBSENAMECHANGE-new.pdf) and NSE's list confirm this. In 2025 the name counts trucks and buses; cars have their own two names. We infer that from the totals, as we do not save makers by vehicle type, and have not checked earlier years. So TMPV's drop in October 2025 is the demerger, not weaker car sales. For a truck trend across it, follow the maker name, not TMCV.
 - **Fuel labels are raw.** Battery EVs appear as both `PURE EV` and `ELECTRIC(BOV)`. A cleaned fuel grouping is still to do.
 - **The endpoint still reads Vahan live.** Only the sector dashboard reads the collector's saved copies.
 - **Sectors have no history yet.** `sector_map.csv` holds each company's NSE sector and ISIN from NSE's published index list on the `checked_on` date. Replaying an earlier day still shows today's sector. NSE's terms for commercial use of these labels are not confirmed.

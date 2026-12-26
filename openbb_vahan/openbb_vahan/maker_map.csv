@@ -10,8 +10,8 @@ MAHINDRA GUJARAT TRACTOR LIMITED,M&M,INE101A01026,Mahindra & Mahindra Limited,su
 SML MAHINDRA LTD,SMLMAH,INE294B01019,SML Mahindra Limited,self,,,yes,listed on its own; M&M is the majority owner
 TATA MOTORS PASSENGER VEHICLES LTD,TMPV,INE155A01022,Tata Motors Passenger Vehicles Limited,self,,,yes,passenger business after the Oct 2025 demerger
 TATA PASSENGER ELECTRIC MOBILITY LTD,TMPV,INE155A01022,Tata Motors Passenger Vehicles Limited,subsidiary,,,yes,Tata EVs
-TATA MOTORS LTD,TMPV,INE155A01022,Tata Motors Passenger Vehicles Limited,former_name,,2025-09-30,partial,this was its name until October 2025; the demerger took effect on 1 Oct 2025
-TATA MOTORS LTD,TMCV,INE1TAE01010,Tata Motors Limited,self,2025-10-01,,partial,commercial vehicle company since the demerger of 1 Oct 2025
+TATA MOTORS LTD,TMPV,INE155A01022,Tata Motors Passenger Vehicles Limited,former_name,,2025-09-30,yes,its name until 13 Oct 2025; it owned the trucks and buses this name counts in 2025 until the demerger of 1 Oct 2025
+TATA MOTORS LTD,TMCV,INE1TAE01010,Tata Motors Limited,self,2025-10-01,,yes,owns the trucks and buses since the demerger of 1 Oct 2025; took this name on 29 Oct 2025
 HERO MOTOCORP LTD,HEROMOTOCO,INE158A01026,Hero MotoCorp Limited,self,,,yes,
 HARLEY DAVIDSON (IMPORTER: HERO MOTOCORP),HEROMOTOCO,INE158A01026,Hero MotoCorp Limited,division,,,no,Hero sells Harley-Davidson in India
 BAJAJ AUTO LTD,BAJAJ-AUTO,INE917I01010,Bajaj Auto Limited,self,,,yes,

@@ -115,6 +115,7 @@ def create_app(root: Path, feeds: dict[str, Feed] = FEEDS, cloud: CloudCopy | No
 
     `gold` adds our paper trading results to the Strategy Analytics page.
     """
+    feeds = {key: feed for key, feed in feeds.items() if feed.shown}
     # Windows can have .js registered as plain text, which browsers refuse to run.
     mimetypes.add_type("text/javascript", ".js")
     app = FastAPI(title="AsOfData dashboard", docs_url=None, redoc_url=None, openapi_url=None)

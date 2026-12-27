@@ -22,6 +22,11 @@ def table_name(source: str, known_month: str, snapshot_id: str) -> str:
     return f"table/source={source}/known_month={known_month}/{snapshot_id}.parquet"
 
 
+def exports_folder(source: str) -> str:
+    """Where a feed's JSON and Excel files belong, as a path inside the archive."""
+    return f"exports/{source}"
+
+
 def write_once(path: Path, content: bytes) -> None:
     """Write a new file, complete or not at all. An existing file is never replaced."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -37,6 +42,19 @@ def write_once(path: Path, content: bytes) -> None:
         raise ArchiveError(f"{path} already exists") from e
     finally:
         os.unlink(temp_name)
+
+
+def replace_file(path: Path, content: bytes) -> None:
+    """Write a file that is made from the archive, in place of its earlier version, in one step."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temp_name = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
+    try:
+        with os.fdopen(handle, "wb") as f:
+            f.write(content)
+        os.replace(temp_name, path)
+    except OSError:
+        os.unlink(temp_name)
+        raise
 
 
 def save_raw(root: Path, content: bytes) -> str:

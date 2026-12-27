@@ -35,7 +35,8 @@ from keyring.errors import KeyringError
 from openbb_vahan import notify
 from openbb_vahan.archive import ArchiveError, save_raw, table_name, write_once
 from openbb_vahan.client import IST
-from openbb_vahan.feed import Count, Feed, Keep, Table
+from openbb_vahan.exports import export
+from openbb_vahan.feed import Count, Feed, Keep, Reading, SourceRefused, Table
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError, upload
 from openbb_vahan.joined import join_months
@@ -90,11 +91,12 @@ def _is_exact(value: object, decimals: bool) -> bool:
     return value.as_tuple().exponent >= -PLACES and abs(value) < 10 ** (DIGITS - PLACES)  # type: ignore[operator]
 
 
-def _to_rows(feed: Feed, counts: list[Count], asked: datetime, **same: Any) -> list[dict[str, Any]]:
+def _to_rows(feed: Feed, dimension: str, counts: list[Count], asked: datetime, **same: Any) -> list[dict[str, Any]]:
     """One row per count, leaving out periods that had not started when we asked. `same` is on every row."""
+    measure = feed.measure(dimension)
     rows = []
     for count in counts:
-        end = _period_end(feed.frequency, count.period_start)
+        end = _period_end(measure.frequency, count.period_start)
         if count.period_start > asked.date():
             continue
         if not _is_exact(count.value, feed.decimals):
@@ -103,18 +105,19 @@ def _to_rows(feed: Feed, counts: list[Count], asked: datetime, **same: Any) -> l
             raise ValueError(f"the published time of {count.name}, {count.period_start} has no time zone")
         rows.append({
             "source": feed.id,
-            "metric": feed.metric,
+            "metric": measure.metric,
+            "dimension": dimension,
             "state": STATE,
             "entity": count.name,
             "period_start": count.period_start,
             "period_end": end,
-            "frequency": feed.frequency,
+            "frequency": measure.frequency,
             # Judged by when we asked: the source may have counted before a midnight that passed since.
             "is_period_complete": end < asked.date(),
             "value": count.value,
-            "unit": feed.unit,
+            "unit": count.unit or measure.unit,
             "schema_version": SCHEMA_VERSION,
-            "is_additive": feed.additive,
+            "is_additive": measure.additive,
             "published_at": count.published_at,
             **same,
         })
@@ -132,7 +135,7 @@ def _to_parquet(rows: list[dict[str, Any]], decimals: bool) -> bytes:
     return out.getvalue()
 
 
-def _fetch_until(feed: Feed, dimension: str, year: int, keep: Keep, until: float | None) -> list[Count]:
+def _fetch_until(feed: Feed, dimension: str, year: int, keep: Keep, until: float | None) -> list[Count] | Reading:
     """Fetch a table, but stop waiting for it at a time on the monotonic clock.
 
     Python cannot stop a call that hangs, so it is left behind in a thread that ends with the program.
@@ -152,7 +155,7 @@ def _fetch_until(feed: Feed, dimension: str, year: int, keep: Keep, until: float
 
     def work() -> None:
         try:
-            outcome["counts"] = feed.fetch(dimension, year, keep_in_time)
+            outcome["read"] = feed.fetch(dimension, year, keep_in_time)
         except BaseException as e:  # raised again below, where the collector can see it
             log.debug("%s: fetching %s %s failed", feed.name, dimension, year, exc_info=True)
             outcome["error"] = e
@@ -166,8 +169,8 @@ def _fetch_until(feed: Feed, dimension: str, year: int, keep: Keep, until: float
             raise TimeoutError(f"no answer within {feed.name}'s time limit")
     if "error" in outcome:
         raise outcome["error"]
-    counts: list[Count] = outcome["counts"]
-    return counts
+    read: list[Count] | Reading = outcome["read"]
+    return read
 
 
 def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
@@ -187,17 +190,23 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
             raise
 
     rows: list[dict[str, Any]] = []
+    said: dict[str, str] = {}
     error = None
     asked = datetime.now(IST)
     try:
-        counts = _fetch_until(feed, dimension, year, keep, until)
+        read = _fetch_until(feed, dimension, year, keep, until)
+        reading = read if isinstance(read, Reading) else Reading(read)
         if disk_problems:
             raise disk_problems[0]  # the feed must not hide it
         if not arrived:
             raise ValueError("the feed gave no original file")
         rows = _to_rows(
-            feed, counts, asked, dimension=dimension, known_at=arrived["known_at"], source_hash=arrived["sha256"],
+            feed, dimension, reading.counts, asked, known_at=arrived["known_at"], source_hash=arrived["sha256"],
             snapshot_id=_snapshot_id(feed, arrived["known_at"], dimension, year, attempt))
+        if reading.modified:
+            said["source_modified"] = reading.modified.isoformat()
+        if reading.status:
+            said["source_status"] = reading.status
     except Exception as e:  # one table's surprise must not cost us the others
         if disk_problems:
             raise  # trying again won't help
@@ -211,7 +220,7 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
         "snapshot_id": snapshot_id,
         "schema_version": SCHEMA_VERSION,
         "source": feed.id,
-        "source_url": feed.url,
+        "source_url": feed.measure(dimension).url or feed.url,
         "dimension": dimension,
         "year": year,
         "state": STATE,
@@ -219,16 +228,23 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
         "sha256": arrived.get("sha256"),
         "rows": len(rows),
         "error": error,
+        **said,
     }
     text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
     write_once(root / "captures" / f"{known_at:%Y-%m-%d}" / f"{snapshot_id}.json", text.encode())
     return record
 
 
+def _is_refusal(record: dict[str, Any]) -> bool:
+    return str(record["error"]).startswith(f"{SourceRefused.__name__}:")
+
+
 def collect(root: Path, feed: Feed, tables: list[Table], attempts: int | None = None,
             wait: float | None = None, sleep: Callable[[float], None] = time.sleep,
             until: float | None = None) -> list[dict[str, Any]]:
     """Save each table, trying again after a wait. Returns the last record for each one.
+
+    If the source refuses us, it is not asked again, and the tables after that have no record.
 
     attempts, wait: used in place of the feed's own.
     until: when to give up, on the monotonic clock.
@@ -239,12 +255,14 @@ def collect(root: Path, feed: Feed, tables: list[Table], attempts: int | None = 
     for dimension, year in tables:
         for attempt in range(1, attempts + 1):
             record = _capture(root, feed, dimension, year, attempt, until)
-            if record["error"] is None or attempt == attempts:
+            if record["error"] is None or attempt == attempts or _is_refusal(record):
                 break
             if until is not None and time.monotonic() + wait >= until:
                 break  # the next try would come too late
             sleep(wait)
         results.append(record)
+        if _is_refusal(record):
+            break
     return results
 
 
@@ -266,7 +284,16 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
     except (OSError, ArchiveError) as e:  # it only saves time later, and the next run tries again
         print(f"MONTH NOT JOINED: {type(e).__name__}: {e}", file=sys.stderr)
 
-    outcome: dict[str, str] = {}
+    outcome: dict[str, Any] = {}
+    if feed.describe:
+        try:
+            summary = export(args.data_dir, feed)
+            outcome |= {"values": f"{summary.new} new, {len(summary.changes)} changed", "changes": summary.changes}
+            print(f"Values: {outcome['values']}")
+        except (ArchiveError, OSError, ValueError, KeyError, TypeError) as e:
+            # The numbers are safe, and the next run makes the files again.
+            outcome["values_error"] = f"{type(e).__name__}: {e}"
+            print(f"JSON AND EXCEL NOT MADE: {outcome['values_error']}", file=sys.stderr)
     stored = [f"This PC: {args.data_dir.resolve()}"]
     if args.hf_dataset:
         try:
@@ -289,6 +316,8 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
         return 1
     if "upload_error" in outcome:
         return 3
+    if "values_error" in outcome:
+        return 5
     return 0 if emailed else 2
 
 
@@ -300,12 +329,16 @@ def _run_feed(args: argparse.Namespace, feed: Feed) -> int:
     until = time.monotonic() + feed.time_limit
     try:
         tables = feed.tables(started)
+        if args.history and feed.history:
+            tables += [table for table in feed.history(started) if table not in tables]
         for table in tables:
             if time.monotonic() >= until:
                 limit = feed.time_limit
                 shown = f"{limit / 60:g} minutes" if limit >= 60 else f"{limit:g} seconds"
                 return _finish(args, feed, started, tables, results, stopped=f"time limit of {shown} reached")
             results += collect(args.data_dir, feed, [table], sleep=time.sleep, until=until)
+            if results and _is_refusal(results[-1]):
+                return _finish(args, feed, started, tables, results, stopped="the site refused us")
     except Exception as e:
         _finish(args, feed, started, tables, results, stopped=f"{type(e).__name__}: {e}")
         raise
@@ -316,12 +349,15 @@ def main(argv: list[str] | None = None) -> int:
     """Run each feed from start to finish by itself, so trouble in one does not stop the next.
 
     Returns 1 if any table could not be saved, 3 if they were saved but not uploaded,
-    or 2 if only an email failed. A feed that crashed is raised again once the others are done.
+    5 if their JSON and Excel files could not be made, or 2 if only an email failed.
+    A feed that crashed is raised again once the others are done.
     """
     parser = argparse.ArgumentParser(description="Save today's tables to an append-only archive.")
     parser.add_argument("--data-dir", type=Path, required=True, help="folder that holds the archive")
     parser.add_argument("--feed", action="append", choices=sorted(FEEDS),
                         help="collect only this feed; can be repeated (default: every feed)")
+    parser.add_argument("--history", action="store_true",
+                        help="also collect the earlier years of a feed that has them; needed once")
     parser.add_argument("--hf-dataset", metavar="OWNER/NAME",
                         help="private Hugging Face dataset to copy the archive to")
     args = parser.parse_args(argv)
@@ -339,7 +375,7 @@ def main(argv: list[str] | None = None) -> int:
             crashes.append(e)
     if crashes:
         raise crashes[0]
-    return next((code for code in (1, 3, 2) if code in codes), 0)
+    return next((code for code in (1, 3, 5, 2) if code in codes), 0)
 
 
 if __name__ == "__main__":

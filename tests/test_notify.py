@@ -154,3 +154,14 @@ def test_a_feed_that_stopped_before_its_first_table_is_not_reported_as_good():
     mail = build_report("Flights", STARTED, FINISHED, [], [], stopped="KeyError: 'x'")
     assert mail["Subject"] == "Flights collector FAILED: 0 of 0 tables saved, 2026-12-23"
     assert "- the run stopped here: KeyError: 'x'\n" in mail.get_content()
+
+
+def test_report_lists_the_values_that_changed():
+    changes = [f"item {i}, fuel_use, 2026-11: 1 to 2 thousand tonnes" for i in range(23)]
+    mail = build_report("PPAC", STARTED, FINISHED, TABLES, [result(d) for d, _ in TABLES],
+                        values="4 new, 23 changed", changes=changes)
+    text = mail.get_content()
+    assert "Values: 4 new, 23 changed\n- item 0, fuel_use, 2026-11: 1 to 2 thousand tonnes\n" in text
+    assert "- item 19," in text
+    assert "- item 20," not in text
+    assert "- and 3 more, in the Changes sheet\n" in text

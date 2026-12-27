@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -16,6 +16,15 @@ Link = dict[str, str]  # one row of a company map: nse_symbol, listed_parent, re
 Links = dict[str, list[Link]]  # name at the source -> the listed company behind it, one row for each stretch of time
 
 FREQUENCIES = {"D": "daily", "M": "monthly", "Q": "quarterly"}  # the codes FRED uses
+
+
+class SourceRefused(RuntimeError):
+    """The site will not serve us. The feed stops for this run, because asking again would be rude."""
+
+
+def _check_frequency(frequency: str) -> None:
+    if frequency not in FREQUENCIES:
+        raise ValueError(f"{frequency!r} is not one of {', '.join(FREQUENCIES)}")
 
 
 def link_on(links: Links, name: str, day: date) -> Link | None:
@@ -43,6 +52,40 @@ class Count:
     # When the source says it published this number, with a time zone. Leave it out if the source does not say.
     # If it gives only a date, use the last second of that day there, so no number looks public too early.
     published_at: datetime | None = None
+    unit: str | None = None  # if it is not the same for the whole table
+
+
+@dataclass(frozen=True)
+class Measure:
+    """What one table's numbers are, in a feed whose tables differ. The words mean the same as in Feed."""
+
+    metric: str
+    unit: str
+    additive: bool = True
+    frequency: str = "M"
+    url: str | None = None  # the page this table is on, if it has its own
+
+    def __post_init__(self) -> None:
+        _check_frequency(self.frequency)
+
+
+@dataclass(frozen=True)
+class Reading:
+    """A table's numbers, with what the source says about the whole file."""
+
+    counts: list[Count]
+    modified: date | None = None  # the source's own date for the file, which is not when we saw it
+    status: str | None = None  # such as provisional
+
+
+@dataclass(frozen=True)
+class Item:
+    """What a row is, for the JSON and Excel files."""
+
+    dataset: str
+    name: str  # the same through renames at the source
+    company: str | None = None
+    is_total: bool = False  # whether it adds up other rows
 
 
 @dataclass(frozen=True)
@@ -58,7 +101,7 @@ class Feed:
     tables: Callable[[datetime], list[Table]]  # what a full run at that time collects
     # Reads one table. It must give the exact original file to `keep` before reading it, and raise an
     # error if anything about the table looks wrong. The collector does everything else.
-    fetch: Callable[[str, int, Keep], list[Count]]
+    fetch: Callable[[str, int, Keep], list[Count] | Reading]
     links: Callable[[], Links]
     page: dict[str, Any]  # its wording and breakdowns, for the dashboard
     # Whether its numbers may be added, across names and periods. Counts and sales may. Prices, rates and
@@ -69,9 +112,17 @@ class Feed:
     time_limit: float = 30 * 60  # seconds for all its tables together, so a stuck source cannot hold up the next feed
     attempts: int = 3  # tries at each table
     wait: float = 30  # seconds between tries
+    measures: dict[str, Measure] = field(default_factory=dict)  # for each breakdown that is not as described above
+    history: Callable[[datetime], list[Table]] | None = None  # every table there is, for a first run with --history
+    shown: bool = True  # whether the dashboard has it
+    # What a breakdown's row is. A feed that has this gets JSON and Excel files after each run.
+    describe: Callable[[str, str], Item] | None = None
 
     def __post_init__(self) -> None:
-        if self.frequency not in FREQUENCIES:
-            raise ValueError(f"{self.frequency!r} is not one of {', '.join(FREQUENCIES)}")
+        _check_frequency(self.frequency)
         if self.time_limit <= 0 or self.attempts < 1 or self.wait < 0:
             raise ValueError("time_limit must be above 0, attempts at least 1, and wait not below 0")
+
+    def measure(self, dimension: str) -> Measure:
+        """What the numbers of one breakdown are."""
+        return self.measures.get(dimension) or Measure(self.metric, self.unit, self.additive, self.frequency, self.url)

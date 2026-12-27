@@ -116,6 +116,56 @@ def test_any_other_answer_is_an_error(site, status):
         PPAC.fetch("crude_processed", 2026, lambda content: None)
 
 
+REPORT = "1670301973_201611191042427662597SnapshotofIhdia'sOil&Gasdata_October2016.pdf"
+ARCHIVE = f"""<a href="https://ppac.gov.in/download.php?file=rep_studies/{REPORT}">Snapshot of India's Oil and Gas data</a>
+<a href="https://ppac.gov.in/download.php?file=rep_studies/1789642325_July 26.pdf">Snapshot of India's Oil and Gas data</a>
+""".encode()
+
+
+@pytest.fixture
+def reports(site):
+    ppac_feed.snapshot_links.cache_clear()
+    yield site
+    ppac_feed.snapshot_links.cache_clear()
+
+
+def test_the_old_reports_are_found_once_newest_first(reports):
+    reports.answers = [(200, ARCHIVE), (200, (SAVED / "snapshot_page.pdf").read_bytes())]
+    assert PPAC.recover(SUNDAY) == [("snapshot", 1789642325), ("snapshot", 1670301973)]
+    kept = []
+    reading = PPAC.fetch("snapshot", 1670301973, kept.append)
+    assert reading.recovered.report == date(2016, 10, 1)
+    assert kept == [(SAVED / "snapshot_page.pdf").read_bytes()]
+    assert [address for _, address, _ in reports.asked] == [
+        "https://ppac.gov.in/archives/reports",
+        ("https://ppac.gov.in/download.php?file=rep_studies/1670301973_201611191042427662597"
+         "SnapshotofIhdia%27sOil%26Gasdata_October2016.pdf")]
+
+
+def test_it_waits_longer_before_a_large_report(reports):
+    reports.answers = [(200, ARCHIVE), (200, (SAVED / "snapshot_page.pdf").read_bytes())]
+    PPAC.fetch("snapshot", 1670301973, lambda content: None)
+    assert reports.waits == [ppac_feed.PAUSE_SECONDS, ppac_feed.REPORT_PAUSE_SECONDS]
+    assert ppac_feed.REPORT_PAUSE_SECONDS >= 10
+
+
+def test_an_old_report_is_kept_even_if_it_is_only_pictures(reports):
+    reports.answers = [(200, ARCHIVE), (200, b"%PDF-1.7 nothing")]
+    kept = []
+    with pytest.raises(PpacError):
+        PPAC.fetch("snapshot", 1670301973, kept.append)
+    assert kept == [b"%PDF-1.7 nothing"]
+
+
+def test_old_reports_are_not_part_of_a_normal_run():
+    assert not any(name == "snapshot" for name, _ in [*PPAC.tables(SUNDAY), *PPAC.history(SUNDAY)])
+
+
+def test_a_row_of_an_old_report_joins_the_same_dataset():
+    assert PPAC.describe("snapshot", "fuel_use: LPG") == PPAC.describe("fuel_use", "LPG")
+    assert PPAC.describe("snapshot", "crude_processed: BPCL-BINA").company == "BPCL"
+
+
 def test_every_day_takes_this_financial_year_and_the_last():
     tables = PPAC.tables(SATURDAY)
     assert {(name, year) for name, year in tables if name in REPLIES} == {(n, y) for n in REPLIES for y in (2026, 2025)}
@@ -142,4 +192,4 @@ def test_it_is_collected_but_not_on_the_dashboard():
     assert FEEDS["ppac"] is PPAC
     assert not PPAC.shown
     assert PPAC.decimals
-    assert set(PPAC.measures) == set(REPLIES) | set(FILES)
+    assert set(PPAC.measures) == set(REPLIES) | set(FILES) | {"snapshot"}

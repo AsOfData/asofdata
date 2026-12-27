@@ -70,6 +70,13 @@ def record_names(root: Path, source: str = "") -> list[str]:
     return names
 
 
+def saved_records(root: Path, source: str) -> dict[str, str]:
+    """Every record of a feed, from the index and from this PC."""
+    texts = {name: text for name, text in load(root / INDEX).items() if name.split("/")[-1].startswith(f"{source}-")}
+    return texts | {name: (root / name).read_text(encoding="utf-8")
+                    for name in record_names(root, source) if name not in texts}
+
+
 def update(root: Path) -> None:
     """Add the records that are not in the index yet. Only those are opened."""
     texts = load(root / INDEX)

@@ -15,8 +15,10 @@ import os
 import re
 import tempfile
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from huggingface_hub import CommitOperationAdd, HfApi
@@ -179,10 +181,24 @@ def _joined_to_send(api: HfApi, root: Path, dataset: str, version: str, source: 
     return {name: _read(root, name) for name in names if name not in there}
 
 
-def _values(content: bytes) -> set[tuple[object, ...]]:
-    """What a JSON file says, and since when. Version numbers may change when older history is found."""
-    return {tuple(entry.get(name) for name in ("item", "unit", "period", "value", "first_seen_at"))
-            for entry in json.loads(content)}
+def _values(content: bytes) -> dict[tuple[object, ...], list[datetime]]:
+    """When each value a JSON file has was known. A number can have the same value more than once."""
+    times = defaultdict(list)
+    for entry in json.loads(content):
+        about = tuple(entry.get(name) for name in ("item", "unit", "period_type", "period", "value"))
+        times[about].append(datetime.fromisoformat(entry.get("known_at") or entry["first_seen_at"]))
+    return {about: sorted(known) for about, known in times.items()}
+
+
+def _loses_values(theirs: bytes, ours: bytes) -> bool:
+    """Whether a value, or how early it was known, is only in their file.
+
+    Version numbers may change when older history is found, and a value may then be known from an earlier day.
+    """
+    held = _values(ours)
+    return any(len(held.get(about, [])) < len(times)
+               or any(our > their for our, their in zip(held[about], times, strict=False))
+               for about, times in _values(theirs).items())
 
 
 def _exports_to_send(api: HfApi, root: Path, dataset: str, version: str, source: str) -> dict[str, Fingerprint]:
@@ -198,8 +214,8 @@ def _exports_to_send(api: HfApi, root: Path, dataset: str, version: str, source:
                 path = api.hf_hub_download(dataset, name, repo_type="dataset", revision=version, local_dir=temp)
                 theirs = Path(path).read_bytes()
             try:
-                lost = _values(theirs) - _values((root / name).read_bytes())
-            except (ValueError, TypeError, AttributeError) as e:
+                lost = _loses_values(theirs, (root / name).read_bytes())
+            except (ValueError, TypeError, AttributeError, KeyError) as e:
                 raise UploadError(f"{name} on Hugging Face is damaged, so it was not replaced") from e
             if lost:
                 raise UploadError(f"{name} on Hugging Face has values this PC does not, so it was not replaced")

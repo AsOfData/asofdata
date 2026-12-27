@@ -156,6 +156,7 @@ The `ppac` feed collects India's official oil and gas figures from the [Petroleu
 
 - **When:** this financial year and the last every day. The older years PPAC offers are checked on Sundays.
 - **First run:** collect every year once with `--feed ppac --history` added to the command above.
+- **Old figures:** add `--feed ppac --recover` to the command above, once, to read history from PPAC's old [monthly Snapshot reports](#old-figures-from-ppacs-snapshot-reports). It does not collect today's tables.
 - **If a table changes shape**, that table stops and the email says why. That means a new or missing name, a cell that is not a number, or parts that no longer add up. The original is still saved, and the other tables go on.
 - **If PPAC refuses us**, the feed stops for that run and does not ask again until the next look.
 - **It is not on the dashboard yet.** Source: PPAC, which allows free reproduction if the source is prominently acknowledged.
@@ -168,6 +169,17 @@ After each run it makes these in `exports/ppac` in the data folder, and uploads 
 | `ppac.xlsx` | The same values as sheets, with the changes, the sources and a run log |
 
 They are made from the archive each time, so never edit them by hand. A value PPAC takes back becomes a new version with an empty value. Company totals are marked `is_total`: add up the refinery rows instead, because what PPAC puts in a total changes. Its HPCL total included the HMEL joint venture until 2025-26.
+
+#### Old figures from PPAC's Snapshot reports
+
+PPAC replaces old figures on its site, but its [old monthly reports](https://ppac.gov.in/archives/reports) still show them. `--recover` saves each report once and adds its figures as older versions.
+
+- **It can take hours**, because the reports are large and it waits 10 seconds before each. It stops after 6 hours, or when PPAC gives no answer three times in a row. Run it again and it goes on with the reports it does not have. Do not run it while the daily run is due.
+- **`known_on_basis` is `from file name`** for these, and `known_at` is the date in the file name. PPAC put some reports up again later, so a figure may have been public before that date. Versions are in the order of the months the reports are about. `first_seen_at` is still when we downloaded the file.
+- **Every number is kept as PPAC printed it.** We round nothing. PPAC prints most of these in million tonnes with one decimal, so they have the unit `million tonnes (as printed)` and are never compared with the longer figures on the site. Where one report says 0.28 and the next 0.3, both are kept, and `only_digits_differ` marks that this is no revision. Fuel used (from the 2026 reports) and gas produced are exact, and continue as one history with the site.
+- **Rows that meant something else have another name**, such as `Others, with petroleum coke`, so a new definition does not look like a new figure.
+- **What cannot be read safely is left out**, and the Sources sheet and the run log say why. Some reports are only pictures, those before July 2016 have broken tables, and a few pages have the wrong month in their heading. The original is kept, for a person to look at.
+- Targets, growth rates and totals for part of a year are not collected.
 
 ### The copy on Hugging Face
 

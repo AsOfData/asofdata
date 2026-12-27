@@ -5,17 +5,16 @@ Source: Petroleum Planning & Analysis Cell (PPAC), Ministry of Petroleum and Nat
 
 from __future__ import annotations
 
-import time
 from collections.abc import Mapping
 from datetime import datetime
 from functools import lru_cache
 from typing import Any
 from urllib.parse import quote
 
-import requests
-
 from openbb_vahan.client import IST
-from openbb_vahan.feed import Feed, Item, Keep, Measure, Reading, SourceRefused, Table
+from openbb_vahan.company_feed import FILINGS
+from openbb_vahan.feed import Feed, Item, Keep, Measure, Reading, Table
+from openbb_vahan.polite import ask
 from openbb_vahan.ppac_snapshots import PRINTED_TO, links, read_snapshot
 from openbb_vahan.ppac_snapshots import describe as describe_old
 from openbb_vahan.ppac_tables import (
@@ -34,28 +33,13 @@ from openbb_vahan.ppac_tables import (
 FIRST_YEAR = 2023  # the oldest financial year PPAC's tables offer
 PAUSE_SECONDS = 2  # before every question, so we are no burden to the site
 REPORT_PAUSE_SECONDS = 10  # before an old report, because those are large
-TRIES = 3  # the site often lets a connection time out, then answers the next one
-TIMEOUT_SECONDS = (15, 45)  # to connect, and between two parts of the answer
 SUNDAY = 6
 SNAPSHOT = "snapshot"  # an old monthly report; in place of a year it has the date in its file name, in seconds
 REPORTS = f"{SITE}/archives/reports"
 
 
 def _ask(method: str, address: str, data: dict[str, Any] | None = None, pause: float = PAUSE_SECONDS) -> bytes:
-    """One answer from the site. A lost connection is tried again, a refusal is not."""
-    for attempt in range(1, TRIES + 1):
-        time.sleep(pause)
-        try:
-            reply = requests.request(method, address, data=data, timeout=TIMEOUT_SECONDS, allow_redirects=False)
-            break
-        except (requests.ConnectionError, requests.Timeout):
-            if attempt == TRIES:
-                raise
-    if reply.status_code in (401, 403, 429):
-        raise SourceRefused(f"PPAC answered {reply.status_code}")
-    if reply.status_code != 200:
-        raise PpacError(f"PPAC answered {reply.status_code}")
-    return reply.content
+    return ask("PPAC", method, address, pause, PpacError, data)
 
 
 @lru_cache(maxsize=1)
@@ -120,4 +104,5 @@ PPAC = Feed(
               **{name: file.measure for name, file in FILES.items()},
               SNAPSHOT: Measure("figures as they were in an old report", "see each row", url=REPORTS)},
     history=_everything, recover=_recover, printed_to=PRINTED_TO, shown=False, describe=_describe,
+    beside=FILINGS,
 )

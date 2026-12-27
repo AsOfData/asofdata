@@ -1,0 +1,6 @@
+# Reading scanned filings, for the collector. After a change, rebuild the lock from the repo folder:
+#   uv pip compile ci/scans.in -c ci/requirements.txt --universal --python-version 3.11 --generate-hashes -o ci/scans.txt
+# Then put opencv's version and hashes on one line again, ending in the comment it has now: the secret scan takes its
+# version for an IP address.
+rapidocr==3.10.1
+onnxruntime==1.32.0

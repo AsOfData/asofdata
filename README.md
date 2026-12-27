@@ -130,7 +130,7 @@ The first read of a table takes about 10 seconds. A warning about `numpy` and `p
 
 ## Run the daily collector
 
-It collects every feed in `feeds.py`: Vahan, and [PPAC's oil and gas figures](#oil-and-gas-figures-from-ppac). Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
+It collects every feed in `feeds.py`: Vahan, [companies' own results](#companies-own-results), and [PPAC's oil and gas figures](#oil-and-gas-figures-from-ppac). Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
 
 ```powershell
 .venv\Scripts\python.exe -m openbb_vahan.collector --data-dir D:\asofdata-archive
@@ -180,6 +180,20 @@ PPAC replaces old figures on its site, but its [old monthly reports](https://ppa
 - **Rows that meant something else have another name**, such as `Others, with petroleum coke`, so a new definition does not look like a new figure.
 - **What cannot be read safely is left out**, and the Sources sheet and the run log say why. Some reports are only pictures, those before July 2016 have broken tables, and a few pages have the wrong month in their heading. The original is kept, for a person to look at.
 - Targets, growth rates and totals for part of a year are not collected.
+
+### Companies' own results
+
+The `companies` feed saves what oil and gas companies file: the results of each quarter, annual reports and presentations. It takes revenue, net profit, crude oil processed and refining margin from the results, for each quarter, half year and year.
+
+- **Companies so far: Chennai Petroleum.** A company is added only after somebody has read its site's terms and they allow this. BPCL's and ONGC's forbid it. Reliance, GAIL and MRPL block automated visits. We do not use NSE.
+- **It needs one more install**, because many filings are scanned: `uv pip install --python .venv --require-hashes -r ci/scans.txt`. It reads the words in a picture on this PC, and sends nothing anywhere.
+- **A table counts only if its sums hold** in every column: revenue and other income make total income, and profit before tax less tax makes profit. Otherwise it gives no numbers, and the Sources sheet says why.
+- **Figures from a scanned page have the status `needs review`**, until a later filing has the same figure as real text.
+- **Company-only and group figures are separate.** Periods are named by their months, because companies' years differ.
+- **Each file is asked for once.** The list of filings is saved every day. Reading the scans of the first run takes over an hour. A run stops after 30 minutes like every feed, and the next one goes on from there; `--history` adds the older annual reports.
+- **`known_on_basis` is `from filing date`**: the date on the company's letter to the exchange. `first_seen_at` is when we downloaded it.
+
+Its JSON files are in `exports/companies`. In `ppac.xlsx`, **Company results** has the figures, and whether the quarters add up to the year. **PPAC against company** has PPAC's crude processed, added up from its refineries, next to the company's own figure for the same months.
 
 ### The copy on Hugging Face
 

@@ -1,0 +1,402 @@
+"""Read a company's results filing: revenue, net profit, crude oil processed and refining margin.
+
+Every number is found by where it stands on the page: in the column under its date, on the line of its label. A
+table counts only if its sums hold in every column. A scanned page is read as a picture, on this PC, and its
+numbers are marked for a person to look at. Text that a scanner added to a page is not used, because its
+mistakes cannot be seen.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+from collections import Counter
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
+from difflib import SequenceMatcher
+from functools import lru_cache
+from itertools import combinations, pairwise
+from typing import Any
+
+import pdfplumber
+
+from openbb_vahan.client import IST
+from openbb_vahan.feed import Count, Item, Reading, Recovered
+
+CRORE, TONNES, DOLLARS = "crore rupees", "million tonnes", "US dollars a barrel"
+KINDS = {"standalone": "company only", "consolidated": "group"}
+SPANS = {"quarter": ("Q", 3), "threemonths": ("Q", 3), "sixmonths": ("H", 6), "halfyear": ("H", 6),
+         "ninemonths": ("9", 9), "year": ("A", 12)}
+LABELS = {  # how a row of the table begins, without spaces and in small letters
+    "revenue": "revenuefromoperations", "other": "otherincome", "income": "totalincome",
+    "before_tax": "profit/(loss)beforetax", "current": "currenttax", "deferred": "deferredtax",
+    "profit": "profit/(loss)fortheperiod", "crude": "crudethroughput(inmmt",
+}
+ALIKE = 0.8  # how much of a label must be there, because letters in pictures are sometimes misread
+CENT = Decimal("0.02")  # what a sum may be off by, because the company rounded each part
+LONGEST_WAIT = 100  # days after a quarter in which a company must publish its results, with some to spare
+SO_FAR = {"jun": ("Q", 0), "sep": ("H", 0), "mar": ("A", 1)}  # the year so far, and whether it began the year before
+WIDTH = 1000.0  # every page is measured as if it were this wide
+LINE = 6.0  # how far apart two words on one line can be, up and down
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+FEW_LETTERS = 20  # a page with fewer is a picture with a page number, or empty
+SCAN_DOTS = 200  # to an inch, when a page is read as a picture
+
+Period = tuple[str, date]
+
+
+class FilingError(RuntimeError):
+    """The filing cannot be read at all."""
+
+
+class _Unclear(RuntimeError):
+    """A part of a filing that a person must look at."""
+
+
+@dataclass(frozen=True)
+class Bit:
+    """A word, and where it is on the page."""
+
+    left: float
+    right: float
+    height: float
+    text: str
+
+    @property
+    def middle(self) -> float:
+        return (self.left + self.right) / 2
+
+
+@dataclass(frozen=True)
+class _Page:
+    lines: list[list[Bit]]  # from top to bottom, each from left to right
+    scanned: bool
+
+    @property
+    def text(self) -> str:
+        return "\n".join(" ".join(bit.text for bit in line) for line in self.lines)
+
+
+def _squeeze(text: str) -> str:
+    return re.sub(r"\s+", "", re.sub("[\u2010-\u2015]", "-", text)).lower()
+
+
+def _add_months(start: date, months: int) -> date:
+    index = start.year * 12 + start.month - 1 + months
+    return date(index // 12, index % 12 + 1, 1)
+
+
+@lru_cache(maxsize=1)
+def reader() -> Any:
+    """The program that reads words in pictures. It works on this PC and asks nobody."""
+    try:
+        from rapidocr import RapidOCR  # type: ignore[import-not-found,unused-ignore]
+    except ImportError as e:
+        raise FilingError('a page is scanned, and reading those needs: pip install "openbb-vahan[scans]"') from e
+    return RapidOCR()
+
+
+def recognise(page: Any) -> list[Bit]:
+    """The words in the picture of a page."""
+    picture = page.to_image(resolution=SCAN_DOTS).original.convert("RGB")
+    seen = reader()(picture)
+    if seen.boxes is None:
+        return []
+    bits = []
+    scale = page.width / picture.width
+    for box, text in zip(seen.boxes, seen.txts, strict=True):
+        left, right = float(min(x for x, _ in box)) * scale, float(max(x for x, _ in box)) * scale
+        height = float(sum(y for _, y in box)) / len(box) * scale
+        wide = (right - left) / max(len(text), 1)
+        # One box can hold several words, which can be in several columns.
+        bits += [Bit(left + m.start() * wide, left + m.end() * wide, height, m[0]) for m in re.finditer(r"\S+", text)]
+    return bits
+
+
+def _has_text(page: Any) -> bool:
+    """Whether a page has real text, and not a picture or letters without a meaning."""
+    if any(image["width"] > page.width * 0.75 and image["height"] > page.height * 0.6 for image in page.images):
+        return False
+    text = page.extract_text() or ""
+    return len(text.strip()) >= FEW_LETTERS and text.count("(cid:") < 20
+
+
+def _tilt(bits: list[Bit]) -> float:
+    """How crooked a scanned page lies: the slope at which its words fall on the fewest lines."""
+    def order(slope: float) -> tuple[int, float]:
+        rows = Counter(round((bit.height - slope * bit.left) / 3) for bit in bits)
+        return -sum(count * count for count in rows.values()), abs(slope)
+
+    return min((step / 500 for step in range(-35, 36)), key=order)
+
+
+def _lines(bits: list[Bit], width: float, scanned: bool = False) -> list[list[Bit]]:
+    scale = WIDTH / width
+    bits = [Bit(bit.left * scale, bit.right * scale, bit.height * scale, bit.text) for bit in bits]
+    if scanned:
+        slope = _tilt(bits)
+        bits = [Bit(bit.left, bit.right, bit.height - slope * bit.left, bit.text) for bit in bits]
+    lines: list[list[Bit]] = []
+    for bit in sorted(bits, key=lambda bit: bit.height):
+        if lines and bit.height - lines[-1][0].height < LINE:
+            lines[-1].append(bit)
+        else:
+            lines.append([bit])
+    return [sorted(line, key=lambda bit: bit.left) for line in lines]
+
+
+def _pages(content: bytes) -> Iterator[_Page]:
+    """The pages one by one, because reading a picture takes seconds."""
+    if not content.startswith(b"%PDF"):
+        raise FilingError("not a PDF")
+    try:
+        with pdfplumber.open(io.BytesIO(content)) as pdf:
+            for page in pdf.pages:
+                scanned = not _has_text(page)
+                bits = recognise(page) if scanned else [
+                    Bit(w["x0"], w["x1"], (w["top"] + w["bottom"]) / 2, w["text"]) for w in page.extract_words()]
+                yield _Page(_lines(bits, float(page.width), scanned), scanned)
+                page.close()
+    except FilingError:
+        raise
+    except Exception as e:  # the libraries raise many kinds for a damaged file
+        raise FilingError(f"not a PDF that can be read: {type(e).__name__}") from e
+
+
+def _number(text: str) -> Decimal | None:
+    """The number in a column. Brackets mean below zero, and a dash means that there is none."""
+    # The edge of a box can look like a letter, and a bracket like another one.
+    plain = re.sub(r"^\((.*)[\]}]$", r"(\1)", _squeeze(text).strip("|!'")).strip("][")
+    # Some files split a number; the sums show if two were joined.
+    if plain in ("-", ""):
+        return None
+    if not (found := re.fullmatch(r"(\()?-?(\d[\d,]*(?:\.\d+)?)(\))?", plain)) or bool(found[1]) != bool(found[3]):
+        raise _Unclear(f"{text!r} is not a number")
+    number = Decimal(found[2].replace(",", ""))
+    return -number if found[1] or plain.startswith("-") else number
+
+
+def _day(text: str) -> date | None:
+    if found := re.fullmatch(r"(\d\d)[./-](\d\d)[./-](20\d\d)", text.strip()):
+        try:
+            return date(int(found[3]), int(found[2]), int(found[1]))
+        except ValueError:
+            pass
+    return None
+
+
+def _groups(line_bits: list[Bit]) -> list[Bit]:
+    """The headings over several columns, such as QUARTER ENDED, each as one."""
+    groups: list[Bit] = []
+    for bit in line_bits:
+        if groups and bit.left - groups[-1].right < 15:
+            last = groups.pop()
+            bit = Bit(last.left, bit.right, last.height, f"{last.text} {bit.text}")
+        groups.append(bit)
+    return [bit for bit in groups if _span(bit.text)]
+
+
+def _span(text: str) -> tuple[str, int] | None:
+    return next((span for name, span in SPANS.items() if _squeeze(text).startswith(name)), None)
+
+
+def _spans(columns: list[Bit], headings: list[Bit]) -> list[tuple[str, int] | None]:
+    """Which heading each column is under: the split in which every heading is over the middle of its columns."""
+    best: tuple[float, list[int]] | None = None
+    for cuts in combinations(range(1, len(columns)), len(headings) - 1):
+        edges = [0, *cuts, len(columns)]
+        off = sum(abs((columns[a].middle + columns[b - 1].middle) / 2 - heading.middle)
+                  for a, b, heading in zip(edges, edges[1:], headings, strict=False))
+        if best is None or off < best[0]:
+            best = off, edges
+    if best is None or best[0] > 40 * len(headings):
+        raise _Unclear("the headings are not over their columns")
+    return [_span(heading.text) for a, b, heading in zip(best[1], best[1][1:], headings, strict=False) for _ in range(a, b)]
+
+
+def _periods(lines: list[list[Bit]], at: int, columns: list[Bit]) -> list[Period]:
+    """What each column is about."""
+    for line in reversed(lines[max(0, at - 4):at]):
+        if headings := _groups([bit for bit in line if bit.left > columns[0].left - 60]):
+            break
+    else:
+        raise _Unclear("the headings do not say which periods the columns are about")
+    periods = []
+    for column, span in zip(columns, _spans(columns, headings), strict=True):
+        day = _day(column.text)
+        if day is None or span is None or day.month % 3 or (span[0] == "A" and day.month != 3):
+            raise _Unclear(f"the column headed {column.text} is not about a period we know")
+        periods.append((span[0], _add_months(day.replace(day=1), 1 - span[1])))
+    if len(set(periods)) != len(periods):
+        raise _Unclear("two columns are about the same period")
+    return periods
+
+
+def _read_table(lines: list[list[Bit]], quarter: date) -> dict[str, dict[Period, Decimal]]:
+    """Every row we know, for every quarter, half year and year in the table."""
+    at = next((i for i, line in enumerate(lines) if sum(_day(bit.text) is not None for bit in line) >= 3), None)
+    if at is None:
+        raise _Unclear("its table has no line of dates")
+    columns = [bit for bit in lines[at] if _day(bit.text)]
+    periods = _periods(lines, at, columns)
+    if max(start for kind, start in periods if kind == "Q") != quarter:
+        raise _Unclear("its table is about another quarter")
+    middles = [column.middle for column in columns]
+    edges = [middles[0] - (middles[1] - middles[0]) / 2, *((a + b) / 2 for a, b in pairwise(middles)),
+             middles[-1] + (middles[-1] - middles[-2]) / 2]
+    places: dict[str, float] = {}
+    labels = [(line, _squeeze("".join(bit.text for bit in line if bit.middle < edges[0]))) for line in lines[at + 1:]]
+    for name, words in LABELS.items():
+        likeness, line = max(((_likeness(label, words), line) for line, label in labels), key=lambda found: found[0],
+                             default=(0.0, []))
+        if likeness >= ALIKE:
+            places[name] = next(bit.height for bit in line if bit.middle < edges[0])
+    if missing := LABELS.keys() - places.keys() - {"crude"}:
+        raise _Unclear(f"no row for {', '.join(sorted(missing))}")
+    found: dict[str, dict[Period, Decimal]] = {name: {} for name in places}
+    for period, left, right in zip(periods, edges, edges[1:], strict=False):
+        values = {}
+        for name, height in places.items():
+            here = [bit for line in lines[at + 1:] for bit in line
+                    if left <= bit.middle < right and abs(bit.height - height) < LINE]
+            values[name] = _number("".join(bit.text for bit in sorted(here, key=lambda bit: bit.left)))
+        _check(values, period)
+        for name, value in values.items():
+            if value is not None and period[0] in ("Q", "H", "A"):
+                found[name][period] = value
+    return found
+
+
+def _likeness(label: str, words: str) -> float:
+    """How well a row begins with these words, after its number."""
+    return max(SequenceMatcher(None, words, label[skip:skip + len(words)], autojunk=False).ratio() for skip in range(7))
+
+
+def _check(values: dict[str, Decimal | None], period: Period) -> None:
+    def off(total: str, *parts: tuple[int, str]) -> bool:
+        added = sum((sign * (values[name] or Decimal(0)) for sign, name in parts), Decimal(0))
+        return abs((values[total] or Decimal(0)) - added) > CENT
+
+    if values["revenue"] is None:
+        raise _Unclear(f"no revenue in the column from {period[1]:%Y-%m}")
+    if off("income", (1, "revenue"), (1, "other")):
+        raise _Unclear(f"total income from {period[1]:%Y-%m} is not revenue and other income together")
+    if off("profit", (1, "before_tax"), (-1, "current"), (-1, "deferred")):
+        raise _Unclear(f"profit from {period[1]:%Y-%m} is not the profit before tax less tax")
+
+
+def margins(text: str, quarter: date) -> dict[Period, Decimal]:
+    """The refining margins that a note states, for the year so far and for the quarter."""
+    words = re.sub("['\u2018\u2019*]", "", _squeeze(text))
+    amount = r"us[$s]{1,2}(\d+\.\d+)perb(?:bl|arrel)"
+    found: dict[Period, Decimal] = {}
+    so_far = r"april-(jun|sep|mar|dec)[a-z]*(20\d\d)"
+    if match := re.search(rf"averagegrossrefiningmargin(?:\(grm\))?fortheperiod{so_far}is{amount}\({so_far}:{amount}", words):
+        about = date(int(match[2]), MONTHS.index(match[1]) + 1, 1)
+        if about != _add_months(quarter, 2) or (match[4], int(match[5])) != (match[1], int(match[2]) - 1):
+            return {}
+        for month, year, value in (match.groups()[:3], match.groups()[3:]):
+            if kind := SO_FAR.get(month):
+                found[kind[0], date(int(year) - kind[1], 4, 1)] = Decimal(value)
+    else:
+        return {}
+    if match := re.search(rf"grmfortheperiodq([1-4])(20\d\d)-\d\dis{amount}\(q([1-4])(20\d\d)-\d\d:{amount}", words):
+        noted = {_add_months(date(int(year), 4, 1), 3 * (int(number) - 1)): Decimal(value)
+                 for number, year, value in (match.groups()[:3], match.groups()[3:])}
+        if list(noted) == [quarter, _add_months(quarter, -12)]:
+            found |= {("Q", start): value for start, value in noted.items()}
+    return found
+
+
+def _dates(text: str, before: str = "") -> list[date]:
+    """The dates in a text, in the order they are read. before: what must stand in front of them."""
+    words = re.sub(r"(\d) ?(st|nd|rd|th)\b", r"\1", text)
+    # A filing can mention an earlier letter, whose date is not its own.
+    words = re.sub(r"(?is)\bletter\b.{0,40}?\bdated?\b\W*\S+", "", words)
+    names = "|".join(MONTHS)
+    forms: list[tuple[str, Callable[[re.Match[str]], tuple[int, int, int]]]] = [
+        (r"(?<!\d)(\d\d)[./-](\d\d)[./-](20\d\d)(?!\d)", lambda m: (int(m[3]), int(m[2]), int(m[1]))),
+        (rf"({names})[a-z]*\.? ?(\d{{1,2}}), ?(20\d\d)", lambda m: (int(m[3]), MONTHS.index(m[1].lower()) + 1, int(m[2]))),
+        (rf"(?<!\d)(\d{{1,2}}) ?({names})[a-z]*,? ?(20\d\d)", lambda m: (int(m[3]), MONTHS.index(m[2].lower()) + 1, int(m[1]))),
+    ]
+    found = []
+    for form, parts in forms:
+        for match in re.finditer(before + form, words, re.IGNORECASE):
+            try:
+                found.append((match.start(), date(*parts(match))))
+            except ValueError:
+                continue
+    return [day for _, day in sorted(found)]
+
+
+def _filed_on(pages: list[_Page], quarter: date) -> date | None:
+    """When the filing was made. The first page is the letter to the exchange, and begins with its date.
+
+    Without one, it is the day the auditor signed or the board met, which is the same day.
+    """
+    end = _add_months(quarter, 3) - timedelta(days=1)
+    last = end + timedelta(days=LONGEST_WAIT)
+    letter = _dates(pages[0].text) if pages else []
+    signed = [day for page in pages for day in _dates(page.text, r"dated? ?: ?")]
+    others = [day for page in pages for day in _dates(page.text)]
+    return next((day for day in (*letter, *signed, *others) if end < day <= last), None)
+
+
+def _kind(text: str) -> str | None:
+    """Whether a page has the results of the company alone or of its group."""
+    title = re.search(r"statementof[a-z]*?(standalone|consolidated)(?:audited|unaudited)?financialresults", _squeeze(text))
+    return title[1] if title else None
+
+
+def read_results(company: str, quarter: date, content: bytes) -> Reading:
+    """What a filing says. quarter: the first day of the quarter that the company's site says it is about."""
+    counts: list[Count] = []
+    scanned: list[str] = []
+    review: list[str] = []
+    problems: dict[str, str] = {}
+    tables: dict[str, dict[str, dict[Period, Decimal]]] = {}
+    margin: dict[Period, Decimal] = {}
+    pages: list[_Page] = []
+    filed = None
+
+    def add(name: str, unit: str, values: dict[Period, Decimal], page: _Page) -> None:
+        counts.extend(Count(name, start, value, unit=unit, frequency=kind) for (kind, start), value in values.items())
+        if values and page.scanned:
+            scanned.append(name)
+
+    for page in _pages(content):
+        pages.append(page)
+        filed = filed or _filed_on(pages, quarter)
+        kind = _kind(page.text)
+        if kind and kind not in tables and "particulars" in _squeeze(page.text):
+            try:
+                found = tables[kind] = _read_table(page.lines, quarter)
+            except _Unclear as e:
+                problems[kind] = str(e)
+            else:
+                add(f"revenue: {company}, {KINDS[kind]}", CRORE, found["revenue"], page)
+                add(f"net_profit: {company}, {KINDS[kind]}", CRORE, found["profit"], page)
+                if kind == "standalone":  # the refineries are the company's own
+                    add(f"crude_processed: {company}", TONNES, found.get("crude", {}), page)
+        if not margin and (margin := margins(page.text, quarter)):
+            add(f"refining_margin: {company}", DOLLARS, margin, page)
+        if len(tables) == len(KINDS) and margin and filed:
+            break
+    review += [f"{words}: {problems.get(kind, 'its table was not found')}" for kind, words in KINDS.items() if kind not in tables]
+    if not margin and quarter.month != 10:  # the third quarter's note is about nine months, which we do not keep
+        review.append("refining margin: not found")
+    if filed is None:
+        return Reading([], needs_review=["the date of the filing cannot be read", *review])
+    if not counts:
+        return Reading([], modified=filed, needs_review=review)
+    # The filing gives a day. Its last second is used, so that no number looks public too early.
+    when = datetime.combine(filed, time(23, 59, 59), IST)
+    return Reading(counts, modified=filed, needs_review=review, from_scans=scanned,
+                   recovered=Recovered(when, _add_months(quarter, 2), basis="filing date"))
+
+
+def describe(company: str, entity: str) -> Item:
+    dataset, _, name = entity.partition(": ")
+    return Item(dataset, name, company)

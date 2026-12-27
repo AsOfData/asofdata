@@ -18,6 +18,10 @@ dependencies = [
     "xlrd",
 ]
 
+[project.optional-dependencies]
+# Reads words in pictures, on this PC. Only the collector needs it, for filings that companies scan.
+scans = ["rapidocr", "onnxruntime"]
+
 [project.entry-points."openbb_provider_extension"]
 vahan = "openbb_vahan:vahan_provider"
 

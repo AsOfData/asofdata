@@ -42,7 +42,7 @@ def day(monkeypatch, tmp_path):
     """Collect one table on a day of December 2026 and make the files. Returns what changed."""
 
     def on(number, *counts, table=("sailed", 2026), content=None, make=True, fails=None, hour=20, minute=0,
-           printed=False, **said):
+           printed=False, feed=BOATS, **said):
         if printed:
             counts = [replace(count, unit="tens of boats") for count in counts]
         when = datetime(2026, 12, number, hour, minute, tzinfo=IST)
@@ -60,9 +60,9 @@ def day(monkeypatch, tmp_path):
 
         with monkeypatch.context() as patch:
             patch.setattr(collector, "datetime", Clock)
-            collect(tmp_path, replace(BOATS, fetch=fetch), [table], attempts=1)
+            collect(tmp_path, replace(feed, fetch=fetch), [table], attempts=1)
         update(tmp_path)
-        return export(tmp_path, BOATS) if make else None
+        return export(tmp_path, feed) if make else None
 
     return on
 
@@ -292,6 +292,93 @@ def test_the_sheets_show_when_a_recovered_number_was_known(day, tmp_path):
     [row] = sheet(tmp_path, "Latest values")
     assert (row["Known on (IST)"], row["Date known from"], row["First seen (IST)"], row["Report"]) == (
         datetime(2026, 12, 10), "from file name", datetime(2026, 12, 21, 20), "2026-11")
+
+
+# Filings of companies
+
+
+def filed(day, number, value, quarter_end, on, scanned=False, table=None, start=date(2026, 7, 1), frequency="Q", **more):
+    about = Recovered(datetime(2026, *on, 23, 59, 59, tzinfo=IST), date(2026, quarter_end, 1), basis="filing date")
+    return day(number, Count("BIG AIR", start, value, unit="boats", frequency=frequency),
+               table=table or ("sailed", 10000 + number), recovered=about, from_scans=["BIG AIR"] if scanned else [], **more)
+
+
+def test_a_filed_number_is_news_with_the_date_of_its_filing(day, tmp_path):
+    summary = filed(day, 20, 5, 9, (10, 22), address="https://boats.example/q2.pdf")
+    [entry] = entries(tmp_path)
+    assert (entry["period_type"], entry["period"], entry["financial_year"]) == ("quarter", "2026-07 to 2026-09", "2026-27")
+    assert (entry["known_on_basis"], entry["known_at"]) == ("from filing date", "2026-10-22T23:59:59+05:30")
+    assert (entry["source_url"], entry["status"]) == ("https://boats.example/q2.pdf", None)
+    assert (summary.new, summary.recovered) == (1, 0)
+
+
+def test_an_older_filing_read_later_does_not_replace_a_newer_one(day, tmp_path):
+    filed(day, 20, 6, 9, (10, 22))
+    filed(day, 21, 5, 6, (7, 23))
+    assert [(e["version"], e["value"]) for e in entries(tmp_path)] == [(1, 5), (2, 6)]
+
+
+def test_a_half_year_is_named_by_its_months(day, tmp_path):
+    """Companies' years differ, so a name such as Q2 would mean different months."""
+    filed(day, 20, 5, 9, (10, 22), start=date(2026, 4, 1), frequency="H")
+    assert [(e["period_type"], e["period"]) for e in entries(tmp_path)] == [("half year", "2026-04 to 2026-09")]
+
+
+def test_a_number_from_a_scan_needs_review_until_a_later_filing_has_it_as_text(day, tmp_path):
+    filed(day, 20, 5, 6, (7, 23), scanned=True)
+    assert [e["status"] for e in entries(tmp_path)] == ["needs review"]
+    filed(day, 21, 5, 9, (10, 22), scanned=True)
+    assert [e["status"] for e in entries(tmp_path)] == ["needs review"]
+    filed(day, 22, 5, 12, (12, 5))
+    assert [e["status"] for e in entries(tmp_path)] == ["confirmed by a later filing"]
+
+
+def test_a_feed_can_leave_its_sheets_to_another(day, tmp_path, monkeypatch):
+    day(20, Count("BIG AIR", NOVEMBER, 5), make=False)
+    export(tmp_path, replace(BOATS, workbook=False))
+    assert entries(tmp_path)
+    assert not (tmp_path / "exports" / "boats" / "boats.xlsx").exists()
+
+
+@pytest.fixture
+def beside(day, tmp_path):
+    """Crude processed by a company, each quarter as it filed, next to the monthly figures of PPAC."""
+
+    def both(quarters, year=None, months=(1000, 900, 690), table="crude"):
+        company = replace(BOATS, id="filers", name="Company filings", workbook=False, describe=lambda table, name: Item(
+            name.split(": ")[0], name.split(": ")[1], "CPCL"))
+        about = Recovered(datetime(2026, 12, 1, tzinfo=IST), date(2026, 9, 1), basis="filing date")
+        starts = [date(2025, 4, 1), date(2025, 7, 1), date(2025, 10, 1), date(2026, 1, 1)]
+        counts = [Count("crude_processed: CPCL", start, Decimal(v), unit="million tonnes", frequency="Q")
+                  for start, v in zip(starts, quarters, strict=False)]
+        if year:
+            counts.append(Count("crude_processed: CPCL", date(2025, 4, 1), Decimal(year), unit="million tonnes", frequency="A"))
+        day(20, *counts, feed=company, recovered=about, make=False)
+        ppac = replace(BOATS, beside=company, describe=lambda table, name: Item("crude_processed", name, "CPCL", name == "TOTAL"))
+        day(21, *(Count("CPCL-MANALI", date(2025, 4 + i, 1), v, unit="thousand tonnes") for i, v in enumerate(months)),
+            Count("TOTAL", date(2025, 4, 1), 7777, unit="thousand tonnes"), feed=ppac, make=False)
+        export(tmp_path, ppac)
+
+    return both
+
+
+def test_the_official_figure_stands_next_to_the_companys_own(beside, tmp_path):
+    """From the refineries' rows, not from the total. Without all three months there is nothing to compare."""
+    beside(["2.592", "3.0"])
+    [row] = sheet(tmp_path, "PPAC against company")
+    assert (row["Company"], row["Period type"], row["Period"], row["PPAC"], row["Company's own"], row["Difference"], row["Unit"]) == (
+        "CPCL", "quarter", "2025-04 to 2025-06", 2590, 2592, -2, "thousand tonnes")
+    assert row["PPAC link"] == row["Company link"] == "https://boats.example/sailed"
+
+
+@pytest.mark.parametrize(("year", "says"), [("11.710", "yes"), ("11.810", "no, they make 11.71")])
+def test_the_quarters_are_added_up_to_the_year(beside, tmp_path, year, says):
+    beside(["2.981", "3.013", "2.786", "2.930"], year)
+    rows = {r["Period"]: r for r in sheet(tmp_path, "Company results")}
+    assert len(rows) == 5
+    assert rows["2025-26"]["Quarters add up"] == says
+    assert rows["2025-04 to 2025-06"]["Quarters add up"] is None
+    assert rows["2025-26"]["Value"] == float(year)
 
 
 # Excel

@@ -139,6 +139,42 @@ def test_a_number_for_a_financial_year_ends_in_march(tmp_path):
         ("A", date(2026, 3, 31), True), ("M", date(2026, 11, 30), True)]
 
 
+def test_a_half_year_ends_five_months_later(tmp_path):
+    collect(tmp_path, feed([Count("BIG AIR", date(2026, 4, 1), 60, frequency="H")]), [("airline", 2026)])
+    assert [(r["frequency"], r["period_end"]) for r in rows(tmp_path)] == [("H", date(2026, 9, 30))]
+
+
+def test_a_filing_says_in_its_record_what_was_scanned_and_where_it_is(tmp_path):
+    about = Recovered(datetime(2026, 10, 22, 23, 59, 59, tzinfo=IST), date(2026, 9, 1), basis="filing date")
+    reading = Reading([Count("BIG AIR", NOVEMBER, 5)], recovered=about, from_scans=["BIG AIR"],
+                      address="https://flights.example/q2.pdf")
+    [record] = collect(tmp_path, feed(reading), [("airline", 2026)])
+    assert (record["recovered"]["basis"], record["from_scans"], record["source_url"]) == (
+        "filing date", ["BIG AIR"], "https://flights.example/q2.pdf")
+
+
+def test_a_file_that_never_changes_is_asked_for_once(tmp_path, monkeypatch):
+    asked = []
+    ticks = itertools.count()
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW + timedelta(seconds=next(ticks))
+
+    def fetch(dimension, year, keep):
+        asked.append(year)
+        keep(b"original")
+        return [Count("BIG AIR", NOVEMBER, 5)]
+
+    monkeypatch.setattr(collector, "datetime", Clock)
+    monkeypatch.setitem(FEEDS, "flights", feed([], fetch=fetch, once=True, tables=lambda now: [("airline", 1), ("airline", 2)]))
+    for expected in ([1, 2], []):
+        asked.clear()
+        assert main(["--data-dir", str(tmp_path), "--feed", "flights"]) == 0
+        assert asked == expected
+
+
 def test_a_number_with_an_unknown_frequency_is_refused():
     with pytest.raises(ValueError, match="'Y' is not one of"):
         Count("BIG AIR", NOVEMBER, 6, frequency="Y")
@@ -149,7 +185,7 @@ def test_an_old_report_says_in_its_record_what_its_file_name_says(tmp_path):
     reading = Reading([Count("BIG AIR", date(2021, 3, 1), 5)], recovered=about, needs_review=["page 21: a new layout"])
     [record] = collect(tmp_path, feed(reading), [("airline", 1670413991)])
     assert record["recovered"] == {"uploaded_at": "2022-12-07T16:00:00+05:30", "report": "2021-03",
-                                   "older_date_in_file_name": "2021-04-22"}
+                                   "older_date_in_file_name": "2021-04-22", "basis": "file name"}
     assert record["needs_review"] == ["page 21: a new layout"]
     assert record["known_at"] == NOW.isoformat()
 

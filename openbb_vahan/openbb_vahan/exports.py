@@ -34,6 +34,8 @@ from openbb_vahan.joined import joined_name, open_joined
 from openbb_vahan.record_index import saved_records
 
 FROM_FILE_NAME = "from file name"
+NEEDS_REVIEW, CONFIRMED = "needs review", "confirmed by a later filing"
+MONTHS_OF = {"quarter": 3, "half year": 6}
 COLUMNS = ["entity", "unit", "frequency", "period_start", "value", "source_hash"]
 OUR_DOWNLOAD = "our download"
 
@@ -139,11 +141,19 @@ def financial_year(day: date) -> str:
 
 def _period(frequency: str, start: date) -> tuple[str, str]:
     kinds = {"M": ("month", f"{start:%Y-%m}"), "D": ("date", start.isoformat())}
+    for code, name in (("Q", "quarter"), ("H", "half year")):
+        last = start.year * 12 + start.month + MONTHS_OF[name] - 2
+        kinds[code] = name, f"{start:%Y-%m} to {last // 12}-{last % 12 + 1:02}"
     if start.month == 4:
         kinds["A"] = "financial year", financial_year(start)
     if frequency not in kinds:
         raise ValueError(f"no JSON or Excel yet for numbers with frequency {frequency!r}")
     return kinds[frequency]
+
+
+def _is_recovered(record: Record) -> bool:
+    """Whether a table came from an old report, and not from today's figures or a filing."""
+    return "recovered" in record and record["recovered"].get("basis", "file name") == "file name"
 
 
 class _Versions:
@@ -187,7 +197,10 @@ class _Versions:
         before = self._exact.get(key)
         old = record.get("recovered")
         seen = record["known_at"].isoformat()
+        scanned = about["source_item"] in record.get("from_scans", [])
         if versions and before == value:
+            if versions[-1]["status"] == NEEDS_REVIEW and not scanned:
+                versions[-1]["status"] = CONFIRMED
             if not old and record["known_at"] < datetime.fromisoformat(versions[-1]["first_seen_at"]):
                 versions[-1]["first_seen_at"] = seen  # we had it before we saw it in an old report
             return
@@ -195,18 +208,18 @@ class _Versions:
         decimals = fewest is not None and fewest < 1
         changed = None if value is None or before is None else value - before
         self._exact[key] = value
-        self.recovered[seen] += bool(old)
+        self.recovered[seen] += _is_recovered(record)
         self._found[key].append({
             **{name: about[name] for name in (
                 "source", "dataset", "company", "item", "source_item", "is_total", "period_type", "period",
                 "financial_year")},
             "value": _plain(value, decimals),
             "unit": about["unit"],
-            "status": record.get("source_status"),
+            "status": NEEDS_REVIEW if scanned else record.get("source_status"),
             "first_seen_at": seen,
             "known_at": old["uploaded_at"] if old else seen,
             "source_modified": record.get("source_modified"),
-            "known_on_basis": FROM_FILE_NAME if old else OUR_DOWNLOAD,
+            "known_on_basis": f"from {old.get('basis', 'file name')}" if old else OUR_DOWNLOAD,
             "source_report": old["report"] if old else None,
             "older_date_in_file_name": old["older_date_in_file_name"] if old else None,
             "version": len(versions) + 1,
@@ -282,6 +295,8 @@ def _day(text: str | None) -> date | None:
 def _first_day(entry: Entry) -> date:
     if entry["period_type"] == "financial year":
         return date(int(entry["period"][:4]), 4, 1)
+    if entry["period_type"] in MONTHS_OF:
+        return date.fromisoformat(f"{entry['period'][:7]}-01")
     return date.fromisoformat(entry["period"] if entry["period_type"] == "date" else f"{entry['period']}-01")
 
 
@@ -315,7 +330,7 @@ def _source_rows(feed: Feed, records: list[Record]) -> list[Row]:
     last = {(r["dimension"], r["year"]): r["known_at"] for r in records if r["error"] is None}
     old: Record = {}
     return [{
-        "Table": table, "Financial year": None if "recovered" in record else f"{year}-{(year + 1) % 100:02}",
+        "Table": table, "Financial year": None if year > 2100 else f"{year}-{(year + 1) % 100:02}",
         "Report": record.get("recovered", old).get("report"),
         "Date in file name (IST)": _maybe_time(record.get("recovered", old).get("uploaded_at")),
         "Needs review": "; ".join(record.get("needs_review", [])) or None, "What it is": feed.measure(table).metric,
@@ -352,6 +367,11 @@ _SOURCE_HEAD = ["Table", "Financial year", "Report", "Date in file name (IST)", 
 _RUN_HEAD = ["Started (IST)", "Ended (IST)", "Tables saved", "New values", "Changed values", "Recovered values", "Result",
              "Source link"]
 _LATER = ["Company", "First seen (IST)", "Source link"]  # until we collect them
+_RESULT_HEAD = ["Company", "Measure", "Item", "Financial year", "Period type", "Period", "Value", "Unit", "Quarters add up",
+                "Status", "Version", "First seen (IST)", "Known on (IST)", "Date known from", "Source link",
+                "Fingerprint of the original"]
+_BESIDE_HEAD = ["Company", "Measure", "Period type", "Period", "Financial year", "PPAC", "Company's own", "Difference", "Unit",
+                "Company's status", "First seen (IST)", "PPAC link", "Company link"]
 
 
 def _fill(sheet: Worksheet, head: list[str], rows: Iterable[Row]) -> None:
@@ -379,19 +399,85 @@ def _fill(sheet: Worksheet, head: list[str], rows: Iterable[Row]) -> None:
     sheet.auto_filter.ref = sheet.dimensions
 
 
-def _workbook(feed: Feed, records: list[Record], entries: list[Entry], runs: list[_Run]) -> bytes:
-    latest = list({(e["dataset"], e["item"], e["unit"], e["period"]): e for e in entries}.values())
+def _latest(entries: list[Entry]) -> list[Entry]:
+    return list({(e["dataset"], e["item"], e["unit"], e["period"]): e for e in entries}.values())
+
+
+def _exactly(value: float) -> Decimal:
+    return Decimal(str(value))
+
+
+def _quarters_add_up(year: Entry, held: dict[tuple[str, str, str], Entry]) -> str | None:
+    """Whether a year's four quarters make the year, for figures that can be added."""
+    if year["period_type"] != "financial year" or year["dataset"] == "refining_margin" or year["value"] is None:
+        return None
+    start = _first_day(year)
+    names = [_period("Q", date(start.year + (month > 12), (month - 1) % 12 + 1, 1))[1] for month in (4, 7, 10, 13)]
+    quarters = [held.get((year["dataset"], year["item"], name)) for name in names]
+    values = [_exactly(q["value"]) for q in quarters if q and q["value"] is not None]
+    if len(values) < 4:
+        return None
+    added = sum(values, Decimal(0))
+    off = Decimal("0.003") if year["dataset"] == "crude_processed" else Decimal("0.05")  # each was rounded by the company
+    return "yes" if abs(added - _exactly(year["value"])) <= off else f"no, they make {_plain(added)}"
+
+
+def _result_rows(entries: list[Entry]) -> list[Row]:
+    """Each company's latest figures, from its own filings."""
+    latest = _latest(entries)
+    held = {(e["dataset"], e["item"], e["period"]): e for e in latest}
+    return [{**_proof(e), "Company": e["company"], "Measure": e["dataset"].replace("_", " "), "Item": e["item"],
+             "Financial year": e["financial_year"], "Period type": e["period_type"], "Period": e["period"],
+             "Value": e["value"], "Unit": e["unit"], "Quarters add up": _quarters_add_up(e, held)} for e in latest]
+
+
+def _beside_rows(official: list[Entry], filed: list[Entry]) -> list[Row]:
+    """Crude oil processed as PPAC has it, next to the company's own number for the same months.
+
+    PPAC's is added up from its refineries, because what its company totals include changes.
+    """
+    months: dict[tuple[str, str], list[Entry]] = defaultdict(list)
+    for entry in _latest(official):
+        if (entry["dataset"], entry["period_type"], entry["unit"]) == ("crude_processed", "month", "thousand tonnes") \
+                and not entry["is_total"] and entry["value"] is not None:
+            months[entry["company"], entry["period"]].append(entry)
+    rows = []
+    for own in _latest(filed):
+        if own["dataset"] != "crude_processed" or own["unit"] != "million tonnes" or own["value"] is None:
+            continue
+        start = _first_day(own)
+        first = start.year * 12 + start.month - 1
+        names = [f"{n // 12}-{n % 12 + 1:02}" for n in range(first, first + MONTHS_OF.get(own["period_type"], 12))]
+        parts = [months.get((own["company"], name), []) for name in names]
+        if not all(parts):
+            continue  # a month is missing, so there is nothing to compare
+        found = [entry for part in parts for entry in part]
+        ppac = sum((_exactly(entry["value"]) for entry in found), Decimal(0))
+        company = _exactly(own["value"]) * 1000
+        rows.append({
+            "Company": own["company"], "Measure": "crude processed", "Period type": own["period_type"], "Period": own["period"],
+            "Financial year": own["financial_year"], "PPAC": _plain(ppac), "Company's own": _plain(company),
+            "Difference": _plain(ppac - company), "Unit": "thousand tonnes", "Company's status": own["status"],
+            "First seen (IST)": max(_time(entry["first_seen_at"]) for entry in (*found, own)),
+            "PPAC link": found[0]["source_url"], "Company link": own["source_url"]})
+    return rows
+
+
+def _workbook(feed: Feed, read: _Read, runs: list[_Run], beside: _Read) -> bytes:
+    entries = read.entries
+    latest = _latest(entries)
     changes = sorted((e for e in entries if e["version"] > 1), key=lambda e: datetime.fromisoformat(e["known_at"]))
     monthly = [_value_row(e, "Month") for e in latest if e["period_type"] == "month"]
     sheets: dict[str, tuple[list[str], Iterable[Row]]] = {
         "Latest values": (_VALUE_HEAD, map(_value_row, latest)),
         "Changes": (_CHANGE_HEAD, map(_change_row, changes)),
         "PPAC monthly": ([name if name != "Period" else "Month" for name in _VALUE_HEAD], monthly),
-        "Company results": (_LATER, []),
+        "Company results": (_RESULT_HEAD, _result_rows(beside.entries)),
         "Promises": (_LATER, []),
         "Government statements": (_LATER, []),
-        "PPAC against company": (_LATER, []),
-        "Sources": (_SOURCE_HEAD, _source_rows(feed, records)),
+        "PPAC against company": (_BESIDE_HEAD, _beside_rows(entries, beside.entries)),
+        "Sources": (_SOURCE_HEAD, [*_source_rows(feed, read.records),
+                                   *(_source_rows(feed.beside, beside.records) if feed.beside else [])]),
         "Run log": (_RUN_HEAD, [_run_row(feed, run) for run in runs]),
     }
     book = openpyxl.Workbook()
@@ -408,32 +494,45 @@ def _change_text(entry: Entry) -> str:
     return f"{entry['item']}, {entry['dataset']}, {entry['period']}: {old} to {new} {entry['unit']}"
 
 
+@dataclass
+class _Read:
+    """What the archive holds of a feed."""
+
+    records: list[Record] = field(default_factory=list)
+    entries: list[Entry] = field(default_factory=list)
+    ours: list[Entry] = field(default_factory=list)  # judged only by what was today's when we saw it
+    recovered: Counter[str] = field(default_factory=Counter)
+
+
+def _read(root: Path, feed: Feed) -> _Read:
+    if feed.describe is None:
+        raise ValueError(f"{feed.name} does not say what its rows are")
+    records = _records(root, feed.id)
+    versions, ours = _Versions(feed), _Versions(feed)
+    for record in _in_order_known(list(_with_new_files(records))):
+        rows = _rows(root, record)
+        versions.add(record, rows, feed.describe)
+        if not _is_recovered(record):
+            ours.add(record, rows, feed.describe)
+    return _Read(records, versions.entries(), ours.entries(), versions.recovered)
+
+
 def export(root: Path, feed: Feed) -> Summary:
     """Make a feed's JSON and Excel files again from the archive. Says what the latest run brought.
 
     Raises ArchiveError, and leaves the files as they are, if any table they need is not on this PC.
     """
-    if feed.describe is None:
-        raise ValueError(f"{feed.name} does not say what its rows are")
-    records = _records(root, feed.id)
-    versions = _Versions(feed)
-    ours = _Versions(feed)  # only what we downloaded as today's numbers, which is what a run is judged by
-    for record in _in_order_known(list(_with_new_files(records))):
-        rows = _rows(root, record)
-        versions.add(record, rows, feed.describe)
-        if "recovered" not in record:
-            ours.add(record, rows, feed.describe)
-    entries = versions.entries()
-    runs = _runs(records, ours.entries(), versions.recovered)
-
+    read = _read(root, feed)
+    runs = _runs(read.records, read.ours, read.recovered)
     files: dict[str, list[Entry]] = defaultdict(list)
-    for entry in entries:
+    for entry in read.entries:
         files[f"{entry['dataset']}/{entry['financial_year']}.json"].append(entry)
     folder = root / exports_folder(feed.id)
-    workbook = _workbook(feed, records, entries, runs)
+    workbook = _workbook(feed, read, runs, _read(root, feed.beside) if feed.beside else _Read()) if feed.workbook else None
     for name, held in files.items():
         content = (json.dumps(held, indent=1, ensure_ascii=False) + "\n").encode()
         if not (folder / name).is_file() or (folder / name).read_bytes() != content:
             replace_file(folder / name, content)
-    replace_file(folder / f"{feed.id}.xlsx", workbook)
+    if workbook:
+        replace_file(folder / f"{feed.id}.xlsx", workbook)
     return Summary(runs[-1].new, runs[-1].recovered, [_change_text(entry) for entry in runs[-1].changed]) if runs else Summary()

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import requests
 
-from openbb_vahan import ppac_feed
+from openbb_vahan import polite, ppac_feed
 from openbb_vahan.client import IST
 from openbb_vahan.feed import SourceRefused
 from openbb_vahan.feeds import FEEDS
@@ -45,8 +45,8 @@ def site(monkeypatch):
         def now(cls, tz=None):
             return SUNDAY
 
-    monkeypatch.setattr(ppac_feed.requests, "request", fake.request)
-    monkeypatch.setattr(ppac_feed.time, "sleep", fake.waits.append)
+    monkeypatch.setattr(polite.requests, "request", fake.request)
+    monkeypatch.setattr(polite.time, "sleep", fake.waits.append)
     monkeypatch.setattr(ppac_feed, "datetime", Clock)
     return fake
 

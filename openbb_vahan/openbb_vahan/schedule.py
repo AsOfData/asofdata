@@ -82,7 +82,9 @@ def _is_due(root: Path, feed: Feed, now: datetime) -> bool:
 
 
 def _is_saved(root: Path, feed: Feed, since: datetime, now: datetime) -> bool:
-    """Whether every table of a feed has been saved since then."""
+    """Whether every table of a feed has been saved since then, or ever if its files never change."""
+    if feed.once:
+        return not collector.not_saved(root, feed, feed.tables(now))
     saved = set()
     for day in {since.date(), now.date()}:
         for path in (root / "captures" / day.isoformat()).glob(f"{feed.id}-*.json"):

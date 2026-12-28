@@ -29,7 +29,12 @@ TODAY = datetime(2026, 12, 27, 20, tzinfo=IST)
 
 @pytest.fixture
 def site(monkeypatch):
-    """Serves the pages and files, and notes what it was asked and how long we waited."""
+    """Serves the pages and files, on one day, and notes what it was asked and how long we waited."""
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return TODAY
 
     fake = SimpleNamespace(asked=[], waits=[], status=200, answers={
         COMPANIES["CPCL"].results: RESULTS, COMPANIES["CPCL"].annual_reports: REPORTS})
@@ -43,6 +48,7 @@ def site(monkeypatch):
     monkeypatch.setattr(polite.requests, "request", request)
     monkeypatch.setattr(polite.time, "sleep", fake.waits.append)
     monkeypatch.setattr(company_feed, "reader", lambda: None)
+    monkeypatch.setattr(company_feed, "datetime", Clock)
     company_feed.listed.cache_clear()
     yield fake
     company_feed.listed.cache_clear()

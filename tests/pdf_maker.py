@@ -54,7 +54,7 @@ def statement(title, groups, dates, rows):
     for i, x in enumerate(edges):
         begin = top if i < 2 or i - 1 in starts else top - line
         marks += f"{x} {begin} m {x} {bottom} l S\n"
-    drawing = words(title) + marks + _text(44, top - 14, "Particulars")
+    drawing = words(title) + _text(480, top + 8, "(Rs. in crore)") + marks + _text(44, top - 14, "Particulars")
     for (name, count), start in zip(groups, starts, strict=False):
         middle = left + width * (start + count / 2)
         drawing += _text(middle - 2.3 * len(name), top - 9, name)  # over the middle of its columns
@@ -65,3 +65,10 @@ def statement(title, groups, dates, rows):
         drawing += _text(44, y, label)
         drawing += "".join(_text(left + width * j + 4, y, number) for j, number in enumerate(numbers))
     return drawing
+
+
+def grid(title, unit, heading, rows, lefts, top=700):
+    """A results table without boxes. heading: its lines, each as (left, words). rows: label -> its numbers."""
+    drawing = words(*title) + _text(400, top, unit)
+    lines = [*heading, *([(44, label), *zip(lefts, numbers, strict=False)] for label, numbers in rows.items())]
+    return drawing + "".join(_text(x, top - 12 * (i + 1), text) for i, line in enumerate(lines) for x, text in line)

@@ -8,6 +8,7 @@ mistakes cannot be seen.
 
 from __future__ import annotations
 
+import calendar
 import io
 import re
 from collections import Counter
@@ -25,15 +26,20 @@ import pdfplumber
 from openbb_vahan.client import IST
 from openbb_vahan.feed import Count, Item, Reading, Recovered
 
-CRORE, TONNES, DOLLARS = "crore rupees", "million tonnes", "US dollars a barrel"
+TONNES, DOLLARS = "million tonnes", "US dollars a barrel"
+RUPEES = {"cror": "crore rupees", "lakh": "lakh rupees", "lac": "lakh rupees",
+          "million": "million rupees"}  # how a table says what it counts in
 KINDS = {"standalone": "company only", "consolidated": "group"}
 SPANS = {"quarter": ("Q", 3), "threemonths": ("Q", 3), "sixmonths": ("H", 6), "halfyear": ("H", 6),
          "ninemonths": ("9", 9), "year": ("A", 12)}
-LABELS = {  # how a row of the table begins, without spaces and in small letters
-    "revenue": "revenuefromoperations", "other": "otherincome", "income": "totalincome",
-    "before_tax": "profit/(loss)beforetax", "current": "currenttax", "deferred": "deferredtax",
-    "profit": "profit/(loss)fortheperiod", "crude": "crudethroughput(inmmt",
+LABELS = {  # how a row of the table can begin, without spaces and in small letters
+    "revenue": ["revenuefromoperations"], "other": ["otherincome"], "income": ["totalincome", "totalrevenue"],
+    "before_tax": ["profit/(loss)beforetax", "profitbeforetax"],
+    "profit": ["profit/(loss)fortheperiod", "profitfortheperiod", "netprofitfortheperiod"],
+    "crude": ["crudethroughput(inmmt"],
 }
+NOT_IN_ALL = {"crude"}
+TOTAL_TAX = "totaltaxexpense"
 ALIKE = 0.8  # how much of a label must be there, because letters in pictures are sometimes misread
 CENT = Decimal("0.02")  # what a sum may be off by, because the company rounded each part
 LONGEST_WAIT = 100  # days after a quarter in which a company must publish its results, with some to spare
@@ -179,27 +185,77 @@ def _number(text: str) -> Decimal | None:
 
 
 def _day(text: str) -> date | None:
-    if found := re.fullmatch(r"(\d\d)[./-](\d\d)[./-](20\d\d)", text.strip()):
-        try:
-            return date(int(found[3]), int(found[2]), int(found[1]))
-        except ValueError:
-            pass
-    return None
+    """The day a column is about, which is the last one of a month. It is the last date in the words over the column.
+
+    A | stands between two lines, and a date can go over both.
+    """
+    names = "|".join(MONTHS)
+    found: list[tuple[int, int, int, int]] = []
+    words = _squeeze(text)
+    for m in re.finditer(r"(?<!\d)(\d\d?)[./-](\d\d)[./-](20\d\d)(?!\d)", words):
+        found.append((m.start(), int(m[3]), int(m[2]), int(m[1])))
+    for m in re.finditer(rf"({names})[a-z]*\.?\|?(\d\d?),?\|?(20\d\d)(?!\d)", words):
+        found.append((m.start(), int(m[3]), MONTHS.index(m[1]) + 1, int(m[2])))
+    for m in re.finditer(rf"(?<!\d)(\d\d?)(?:st|nd|rd|th)?({names})[a-z]*[.,]*\|?(20\d\d)(?!\d)", words):
+        found.append((m.start(), int(m[3]), MONTHS.index(m[2]) + 1, int(m[1])))
+    if not found:
+        return None
+    _, year, month, day = max(found)
+    if not 1 <= month <= 12 or day != calendar.monthrange(year, month)[1]:
+        return None
+    return date(year, month, day)
 
 
 def _groups(line_bits: list[Bit]) -> list[Bit]:
-    """The headings over several columns, such as QUARTER ENDED, each as one."""
+    """The words of a line that stand together, such as QUARTER ENDED, each group as one."""
     groups: list[Bit] = []
     for bit in line_bits:
         if groups and bit.left - groups[-1].right < 15:
             last = groups.pop()
             bit = Bit(last.left, bit.right, last.height, f"{last.text} {bit.text}")
         groups.append(bit)
-    return [bit for bit in groups if _span(bit.text)]
+    return groups
 
 
 def _span(text: str) -> tuple[str, int] | None:
-    return next((span for name, span in SPANS.items() if _squeeze(text).startswith(name)), None)
+    """The stretch of time that a heading begins with, even if a few of its letters were misread."""
+    words = _squeeze(text)
+    for name, span in SPANS.items():
+        if words.startswith(name):
+            return span
+    likeness, name = max((SequenceMatcher(None, f"{name}ended", words[:len(name) + 5], autojunk=False).ratio(), name)
+                         for name in SPANS)
+    return SPANS[name] if likeness > 0.75 else None
+
+
+def _years(line: list[Bit]) -> list[Bit]:
+    """The words of a line that end in a year, as those over a column do. A title that has a date is longer."""
+    whole = [bit for bit in line if _day(bit.text)]
+    return whole or [group for group in _groups(line) if re.search(r"(?<!\d)20\d\d$", group.text) and len(group.text) < 25]
+
+
+def _columns(lines: list[list[Bit]]) -> tuple[int, list[Bit]] | None:
+    """The last line with years over the columns of a table, and where each column is."""
+    for first, line in enumerate(lines):
+        ends, last = _years(line), first
+        if not ends:
+            continue
+        # In a scan, or if some dates are longer, the other columns' years can stand a little lower.
+        for at in range(first + 1, len(lines)):
+            if lines[at][0].height - line[0].height > 4 * LINE:
+                break
+            lower = [bit for bit in _years(lines[at]) if all(bit.left > end.right or bit.right < end.left for end in ends)]
+            if lower:
+                ends, last = [*ends, *lower], at
+        if len(ends) >= 3:
+            return last, sorted(ends, key=lambda end: end.left)
+    return None
+
+
+def _edges(columns: list[Bit]) -> list[float]:
+    middles = [column.middle for column in columns]
+    return [middles[0] - (middles[1] - middles[0]) / 2, *((a + b) / 2 for a, b in pairwise(middles)),
+            middles[-1] + (middles[-1] - middles[-2]) / 2]
 
 
 def _spans(columns: list[Bit], headings: list[Bit]) -> list[tuple[str, int] | None]:
@@ -217,15 +273,33 @@ def _spans(columns: list[Bit], headings: list[Bit]) -> list[tuple[str, int] | No
 
 
 def _periods(lines: list[list[Bit]], at: int, columns: list[Bit]) -> list[Period]:
-    """What each column is about."""
-    for line in reversed(lines[max(0, at - 4):at]):
-        if headings := _groups([bit for bit in line if bit.left > columns[0].left - 60]):
-            break
-    else:
-        raise _Unclear("the headings do not say which periods the columns are about")
+    """What each column is about: how long, and up to which day."""
+    over = lines[max(0, at - 4):at + 1]
+    edges = _edges(columns)
+    own: list[tuple[str, int] | None] = []
+    days = []
+    for left, right in pairwise(edges):
+        words = [" ".join(bit.text for bit in line if left <= bit.middle < right) for line in over]
+        own.append(next((span for text in reversed(words) if (span := _span(text))), None))
+        days.append(_day("|".join(words)))
+    # One day and month can stand over the years of two columns.
+    dates = [group for line in over for group in _groups(line) if _day(f"{group.text}|{columns[0].text[-4:]}")]
+    for i, column in enumerate(columns):
+        if days[i] is None and dates:
+            nearest = min(dates, key=lambda group: abs(group.middle - column.middle))
+            days[i] = _day(f"{nearest.text}|{column.text}")
+    if not all(own):  # then a heading is over several columns
+        headings: list[Bit] = []
+        for line in reversed(over):  # headings side by side can stand a little higher or lower than each other
+            for group in _groups([bit for bit in line if bit.left > columns[0].left - 60]):
+                near = not headings or headings[0].height - group.height < 5 * LINE
+                if near and _span(group.text) and all(group.left > h.right or group.right < h.left for h in headings):
+                    headings.append(group)
+        if not headings:
+            raise _Unclear("the headings do not say which periods the columns are about")
+        own = _spans(columns, sorted(headings, key=lambda heading: heading.left))
     periods = []
-    for column, span in zip(columns, _spans(columns, headings), strict=True):
-        day = _day(column.text)
+    for column, day, span in zip(columns, days, own, strict=True):
         if day is None or span is None or day.month % 3 or (span[0] == "A" and day.month != 3):
             raise _Unclear(f"the column headed {column.text} is not about a period we know")
         periods.append((span[0], _add_months(day.replace(day=1), 1 - span[1])))
@@ -234,39 +308,62 @@ def _periods(lines: list[list[Bit]], at: int, columns: list[Bit]) -> list[Period
     return periods
 
 
-def _read_table(lines: list[list[Bit]], quarter: date) -> dict[str, dict[Period, Decimal]]:
-    """Every row we know, for every quarter, half year and year in the table."""
-    at = next((i for i, line in enumerate(lines) if sum(_day(bit.text) is not None for bit in line) >= 3), None)
-    if at is None:
+def _unit(lines: list[list[Bit]]) -> str:
+    """What the numbers of a table count, from the words above it. They are kept as printed, so this is too."""
+    words = _squeeze(" ".join(bit.text for line in lines for bit in line))
+    once = re.sub(r"(.)\1+", r"\1", words)  # some files print a letter several times to make it bold
+    form = rf"(?:in|rs\.?|\u20b9)\W*({'|'.join(RUPEES)})"
+    if not (found := re.search(form, words) or re.search(form, once)):
+        raise _Unclear("its table does not say its unit")
+    return RUPEES[found[1]]
+
+
+def _read_table(lines: list[list[Bit]], quarter: date) -> tuple[str, dict[str, dict[Period, Decimal]]]:
+    """The unit of a table, and every row we know, for every quarter, half year and year in it."""
+    if (place := _columns(lines)) is None:
         raise _Unclear("its table has no line of dates")
-    columns = [bit for bit in lines[at] if _day(bit.text)]
+    at, columns = place
     periods = _periods(lines, at, columns)
-    if max(start for kind, start in periods if kind == "Q") != quarter:
+    if max((start for kind, start in periods if kind == "Q"), default=None) != quarter:
         raise _Unclear("its table is about another quarter")
-    middles = [column.middle for column in columns]
-    edges = [middles[0] - (middles[1] - middles[0]) / 2, *((a + b) / 2 for a, b in pairwise(middles)),
-             middles[-1] + (middles[-1] - middles[-2]) / 2]
+    edges = _edges(columns)
     places: dict[str, float] = {}
-    labels = [(line, _squeeze("".join(bit.text for bit in line if bit.middle < edges[0]))) for line in lines[at + 1:]]
-    for name, words in LABELS.items():
-        likeness, line = max(((_likeness(label, words), line) for line, label in labels), key=lambda found: found[0],
-                             default=(0.0, []))
+    below = lines[at + 1:]
+    labels = [(line, _squeeze("".join(bit.text for bit in line if bit.middle < edges[0]))) for line in below]
+    for name, ways in LABELS.items():
+        likeness, line = max(((max(_likeness(label, words) for words in ways), line) for line, label in labels),
+                             key=lambda found: found[0], default=(0.0, []))
         if likeness >= ALIKE:
             places[name] = next(bit.height for bit in line if bit.middle < edges[0])
-    if missing := LABELS.keys() - places.keys() - {"crude"}:
+    if "revenue" not in places and "other" in places:  # it is the row above, and the sum will show whether that is right
+        over = [line[-1].height for line, _ in labels if line[0].height < places["other"] - LINE and line[-1].middle > edges[0]]
+        places |= {"revenue": max(over)} if over else {}
+    if missing := LABELS.keys() - places.keys() - NOT_IN_ALL:
         raise _Unclear(f"no row for {', '.join(sorted(missing))}")
+    unit = _unit(lines[:at + 1])
+
+    def number(height: float, left: float, right: float) -> Decimal | None:
+        here = [bit for line in below for bit in line if left <= bit.middle < right and abs(bit.height - height) < LINE
+                and not re.search("[A-Za-z]{4}", bit.text)]  # the end of a long label
+        return _number("".join(bit.text for bit in sorted(here, key=lambda bit: bit.left)))
+
+    # Companies split the tax in different ways, but all of it stands between the profit before and after it.
+    between = [(_likeness(label, TOTAL_TAX), line[0].height) for line, label in labels
+               if places["before_tax"] < line[0].height < places["profit"]]
+    likeness, total = max(between, default=(0.0, 0.0))
+    taxes = [bit for line in below for bit in line if places["before_tax"] + LINE <= bit.height <= places["profit"] - LINE]
     found: dict[str, dict[Period, Decimal]] = {name: {} for name in places}
     for period, left, right in zip(periods, edges, edges[1:], strict=False):
-        values = {}
-        for name, height in places.items():
-            here = [bit for line in lines[at + 1:] for bit in line
-                    if left <= bit.middle < right and abs(bit.height - height) < LINE]
-            values[name] = _number("".join(bit.text for bit in sorted(here, key=lambda bit: bit.left)))
+        values = {name: number(height, left, right) for name, height in places.items()}
+        values["tax"] = number(total, left, right) if likeness >= ALIKE else None
+        if values["tax"] is None:
+            rows = _lines([bit for bit in taxes if left <= bit.middle < right], WIDTH)
+            values["tax"] = sum((_number("".join(bit.text for bit in row)) or Decimal(0) for row in rows), Decimal(0))
         _check(values, period)
         for name, value in values.items():
-            if value is not None and period[0] in ("Q", "H", "A"):
+            if name in found and value is not None and period[0] in ("Q", "H", "A"):
                 found[name][period] = value
-    return found
+    return unit, found
 
 
 def _likeness(label: str, words: str) -> float:
@@ -283,7 +380,7 @@ def _check(values: dict[str, Decimal | None], period: Period) -> None:
         raise _Unclear(f"no revenue in the column from {period[1]:%Y-%m}")
     if off("income", (1, "revenue"), (1, "other")):
         raise _Unclear(f"total income from {period[1]:%Y-%m} is not revenue and other income together")
-    if off("profit", (1, "before_tax"), (-1, "current"), (-1, "deferred")):
+    if off("profit", (1, "before_tax"), (-1, "tax")):
         raise _Unclear(f"profit from {period[1]:%Y-%m} is not the profit before tax less tax")
 
 
@@ -344,19 +441,33 @@ def _filed_on(pages: list[_Page], quarter: date) -> date | None:
     return next((day for day in (*letter, *signed, *others) if end < day <= last), None)
 
 
-def _kind(text: str) -> str | None:
-    """Whether a page has the results of the company alone or of its group."""
-    title = re.search(r"statementof[a-z]*?(standalone|consolidated)(?:audited|unaudited)?financialresults", _squeeze(text))
-    return title[1] if title else None
+def _kind(lines: list[list[Bit]], kinds: tuple[str, ...]) -> str | None:
+    """Whether the table on a page has the results of the company alone or of its group.
+
+    Its title is above its columns. If it does not say, a file that should have one kind has that one.
+    """
+    if (place := _columns(lines)) is None:
+        return None
+    title = _squeeze(" ".join(bit.text for line in lines[:place[0]] for bit in line))
+    found = re.search(r"(standalone|consolidated)[a-z]{0,12}(?:financial)?results", title)
+    if found:
+        return found[1]
+    return kinds[0] if len(kinds) == 1 and "results" in title else None
 
 
-def read_results(company: str, quarter: date, content: bytes) -> Reading:
-    """What a filing says. quarter: the first day of the quarter that the company's site says it is about."""
+def read_results(company: str, quarter: date, content: bytes, kinds: tuple[str, ...] = tuple(KINDS),
+                 refiner: bool = True) -> Reading:
+    """What a filing says.
+
+    quarter: the first day of the quarter that the company's site says it is about.
+    kinds: the results the filing should have, because some companies file those of the group by themselves.
+    refiner: whether it should also have crude oil processed and a refining margin.
+    """
     counts: list[Count] = []
     scanned: list[str] = []
     review: list[str] = []
     problems: dict[str, str] = {}
-    tables: dict[str, dict[str, dict[Period, Decimal]]] = {}
+    done: set[str] = set()
     margin: dict[Period, Decimal] = {}
     pages: list[_Page] = []
     filed = None
@@ -369,23 +480,24 @@ def read_results(company: str, quarter: date, content: bytes) -> Reading:
     for page in _pages(content):
         pages.append(page)
         filed = filed or _filed_on(pages, quarter)
-        kind = _kind(page.text)
-        if kind and kind not in tables and "particulars" in _squeeze(page.text):
+        kind = _kind(page.lines, kinds)
+        if kind and kind not in done:
             try:
-                found = tables[kind] = _read_table(page.lines, quarter)
+                unit, found = _read_table(page.lines, quarter)
             except _Unclear as e:
-                problems[kind] = str(e)
+                problems.setdefault(kind, str(e))
             else:
-                add(f"revenue: {company}, {KINDS[kind]}", CRORE, found["revenue"], page)
-                add(f"net_profit: {company}, {KINDS[kind]}", CRORE, found["profit"], page)
-                if kind == "standalone":  # the refineries are the company's own
+                done.add(kind)
+                add(f"revenue: {company}, {KINDS[kind]}", unit, found["revenue"], page)
+                add(f"net_profit: {company}, {KINDS[kind]}", unit, found["profit"], page)
+                if refiner and kind == "standalone":  # the refineries are the company's own
                     add(f"crude_processed: {company}", TONNES, found.get("crude", {}), page)
-        if not margin and (margin := margins(page.text, quarter)):
+        if refiner and not margin and (margin := margins(page.text, quarter)):
             add(f"refining_margin: {company}", DOLLARS, margin, page)
-        if len(tables) == len(KINDS) and margin and filed:
+        if done.issuperset(kinds) and (margin or not refiner) and filed:
             break
-    review += [f"{words}: {problems.get(kind, 'its table was not found')}" for kind, words in KINDS.items() if kind not in tables]
-    if not margin and quarter.month != 10:  # the third quarter's note is about nine months, which we do not keep
+    review += [f"{KINDS[kind]}: {problems.get(kind, 'its table was not found')}" for kind in kinds if kind not in done]
+    if refiner and not margin and quarter.month != 10:  # the third quarter's note is about nine months, which we do not keep
         review.append("refining margin: not found")
     if filed is None:
         return Reading([], needs_review=["the date of the filing cannot be read", *review])

@@ -144,6 +144,7 @@ class Feed:
     once: bool = False  # whether its files never change, so that one we have saved is not asked for again
     workbook: bool = True  # whether it has an Excel file of its own, besides the JSON
     beside: Feed | None = None  # companies' own figures, which this feed's Excel file sets against its official ones
+    sells: dict[str, str] = field(default_factory=dict)  # a company -> the official name of the fuel it mainly sells
 
     def __post_init__(self) -> None:
         _check_frequency(self.frequency)

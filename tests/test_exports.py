@@ -381,6 +381,59 @@ def test_the_quarters_are_added_up_to_the_year(beside, tmp_path, year, says):
     assert rows["2025-26"]["Value"] == float(year)
 
 
+def test_quarters_in_another_unit_are_not_added_up_to_the_year(day, tmp_path):
+    """A company can begin to count in crore after years of millions."""
+    company = replace(BOATS, id="filers", workbook=False, describe=lambda table, name: Item("revenue", name, "Oil Co"))
+    quarters = [Count("Oil Co, group", date(2025 + (m > 12), (m - 1) % 12 + 1, 1), Decimal(10), unit="million rupees", frequency="Q")
+                for m in (4, 7, 10, 13)]
+    years = [Count("Oil Co, group", date(2025, 4, 1), Decimal(v), unit=unit, frequency="A")
+             for v, unit in (("40", "million rupees"), ("4", "crore rupees"))]
+    day(20, *quarters, *years, feed=company, make=False)
+    ppac = replace(BOATS, beside=company)
+    day(21, Count("BIG AIR", NOVEMBER, 1), feed=ppac, make=False)
+    export(tmp_path, ppac)
+    assert {r["Unit"]: r["Quarters add up"] for r in sheet(tmp_path, "Company results") if r["Period type"] == "financial year"} == {
+        "million rupees": "yes", "crore rupees": None}
+
+
+@pytest.fixture
+def fuels(day, tmp_path):
+    """What a company sold for in a quarter and a half year, next to PPAC's monthly fuel use."""
+
+    def both(months):
+        company = replace(BOATS, id="filers", name="Company filings", workbook=False, sells={"Oil Co": "Bitumen"},
+                          describe=lambda table, name: Item(name.split(": ")[0], name.split(": ")[1], name.split(": ")[1].split(",")[0]))
+        about = Recovered(datetime(2026, 12, 1, tzinfo=IST), date(2026, 9, 1), basis="filing date")
+        day(20, *(Count(f"{dataset}: {name}", date(2026, 4, 1), Decimal(value), unit="lakh rupees", frequency=frequency)
+                  for dataset, name, value, frequency in (
+                      ("revenue", "Oil Co, group", "100.10", "Q"), ("net_profit", "Oil Co, group", "9.50", "Q"),
+                      ("revenue", "Oil Co, group", "300.00", "H"), ("revenue", "CPCL, group", "7", "Q"))),
+            feed=company, recovered=about, from_scans=["revenue: Oil Co, group"], make=False)
+        ppac = replace(BOATS, beside=company, describe=lambda table, name: Item("fuel_use", name, None, False))
+        day(21, *(Count("Bitumen", date(2026, 4 + i, 1), Decimal(v), unit="thousand tonnes") for i, v in enumerate(months)),
+            Count("LPG", date(2026, 4, 1), 5555, unit="thousand tonnes"), feed=ppac, make=False)
+        export(tmp_path, ppac)
+        return sheet(tmp_path, "Company beside fuel use")
+
+    return both
+
+
+def test_a_company_stands_beside_the_fuel_use_of_all_india(fuels):
+    """It is not the company's own sales, so the sheet says whose it is. Without all the months there is no row."""
+    [row] = fuels(["700.5", "800", "900"])
+    assert {name: row[name] for name in ("Company", "Item", "Period type", "Period", "Revenue", "Net profit", "Unit", "Status",
+                                         "PPAC product", "Fuel use is for", "Fuel use", "Fuel use unit")} == {
+        "Company": "Oil Co", "Item": "Oil Co, group", "Period type": "quarter", "Period": "2026-04 to 2026-06",
+        "Revenue": 100.1, "Net profit": 9.5, "Unit": "lakh rupees", "Status": "needs review", "PPAC product": "Bitumen",
+        "Fuel use is for": "All India", "Fuel use": 2400.5, "Fuel use unit": "thousand tonnes"}
+    assert row["PPAC link"] == row["Company link"] == "https://boats.example/sailed"
+
+
+def test_a_half_year_stands_beside_six_months_of_fuel_use(fuels):
+    rows = {row["Period type"]: row for row in fuels(["700", "800", "900", "1", "2", "3"])}
+    assert (rows["half year"]["Fuel use"], rows["half year"]["Net profit"]) == (2406, None)
+
+
 # Excel
 
 
@@ -388,7 +441,7 @@ def test_the_workbook_has_its_sheets_in_order(day, tmp_path):
     day(20, Count("BIG AIR", NOVEMBER, 5))
     book = openpyxl.load_workbook(tmp_path / "exports" / "boats" / "boats.xlsx")
     assert book.sheetnames == ["Latest values", "Changes", "PPAC monthly", "Company results", "Promises",
-                               "Government statements", "PPAC against company", "Sources", "Run log"]
+                               "Government statements", "PPAC against company", "Company beside fuel use", "Sources", "Run log"]
 
 
 def test_json_and_excel_hold_the_same_values(day, tmp_path):

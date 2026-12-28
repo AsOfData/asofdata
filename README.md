@@ -333,12 +333,12 @@ It only reads the archive and only answers on this PC. The page itself loads not
 
 ### Oil and gas on the dashboard
 
-It reads the JSON files the collector makes in `exports/ppac` and `exports/companies`, from the same archive as the rest of the dashboard. It has four views: an overview of the latest month that is over, every table with its history, companies' results beside PPAC's figures, and past figures that PPAC changed.
+It reads the JSON files the collector makes in `exports/ppac` and `exports/companies`, from the same archive as the rest of the dashboard. It has five views: an overview of the latest month that is over, every table with its history, companies' results beside PPAC's figures, promises and government statements, and past figures that PPAC changed.
 
 - **It shows no links, file names or fingerprints**, and does not send them to the browser. `oil.py` names every field the page may have, so a new one in the files stays out. We keep the sources in the JSON and Excel files.
 - **Numbers are as printed.** Nothing is rounded, a missing month is a gap, and a blank is a dash. A company's crude processed is added up from its refineries, not taken from PPAC's company totals.
 - **Figures from scanned pages say `needs review`.**
-- **Promises and government statements are not shown yet**, because nobody has approved the drafts.
+- **Promises and government statements show only once a person has approved them** with `python -m openbb_vahan.approve`. The page says how many wait. A web address inside a sentence is left out.
 - **Replay does not cover this tab.** Each number shows the day we first saw it, and its earlier value if it changed.
 
 ### Strategy Analytics

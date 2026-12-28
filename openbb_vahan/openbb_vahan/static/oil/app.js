@@ -2,9 +2,9 @@ import { lineChart, rankedBars } from '../charts.js'
 import { h } from '../dom.js'
 import { dayName, monthName } from '../logic.js'
 import { change, choices, empty, get, heading, note, panel, table, tile } from '../pieces.js'
-import { exact, firstItem, itemName, kindsOf, lineOf, periodName, ranking } from './figures.js'
+import { exact, firstItem, itemName, kindsOf, lineOf, periodName, promiseStatus, ranking } from './figures.js'
 
-const VIEWS = { overview: 'Overview', figures: 'All figures', companies: 'Companies', changes: 'What changed' }
+const VIEWS = { overview: 'Overview', figures: 'All figures', companies: 'Companies', said: 'Promises and statements', changes: 'What changed' }
 const MOST_BARS = 15
 const THEME = 'asofdata-theme' // shared with the other dashboard pages
 
@@ -126,6 +126,23 @@ async function drawCompanies() {
   ]
 }
 
+// The words before a sentence say what it is about.
+const quote = (row) => h('td', { class: 'said' }, row.words_before && h('small', {}, `… ${row.words_before}`), h('div', {}, row.said))
+const day = (text) => cell(text ? dayName(text) : '–')
+
+async function drawSaid() {
+  const { promises, statements, waiting } = await get('oil/said')
+  return [
+    heading('Promises and statements', 'Copied word for word, and approved by a person'),
+    waiting > 0 && note(`${exact(waiting)} more ${waiting === 1 ? 'waits' : 'wait'} for a person to approve.`),
+    panel('Promises against results', promises.length ? table([['Company', ''], ['What was said', ''], ['Due by', ''], ['Status', ''], ['What happened', ''], ['Said on', ''], ['Said in', ''], ['First seen', '']],
+      promises.map((row) => h('tr', {}, cell(row.companies.join(', ') || row.said_by || '–'), quote(row), day(row.due_by), cell(promiseStatus(row)), cell(row.what_happened ?? '–'), day(row.said_on), h('td', { class: 'source-name' }, row.document), day(row.first_seen)))) : empty('No promise has been approved yet.')),
+    panel('Government statements', statements.length ? table([['Said on', ''], ['About', ''], ['What was said', ''], ['Companies', ''], ['Said by', ''], ['Said in', ''], ['First seen', '']],
+      statements.map((row) => h('tr', {}, day(row.said_on), cell(row.topics.join(', ') || '–'), quote(row), cell(row.companies.join(', ') || '–'), cell(row.said_by), h('td', { class: 'source-name' }, row.document), day(row.first_seen)))) : empty('No government statement has been approved yet.')),
+    note('Government statements are from the government’s own press releases. A dash under “Said on” means the document gives no day.'),
+  ]
+}
+
 async function drawChanges() {
   const { total, rows } = await get('oil/changes')
   return [
@@ -136,7 +153,7 @@ async function drawChanges() {
   ]
 }
 
-const LOADERS = { overview: drawOverview, figures: drawFigures, companies: drawCompanies, changes: drawChanges }
+const LOADERS = { overview: drawOverview, figures: drawFigures, companies: drawCompanies, said: drawSaid, changes: drawChanges }
 
 // ---- Frame --------------------------------------------------------------------------------------
 

@@ -173,11 +173,77 @@ def test_fuel_use_beside_a_small_company_is_labelled_all_india(oil, tmp_path):
         "Veedol", 500.5, None, "Lubricants & Greases", 900, "All India")
 
 
-def test_drafts_nobody_has_approved_are_not_shown(oil, tmp_path):
-    folder = tmp_path / "exports" / "companies" / "promises"
-    folder.mkdir(parents=True)
-    (folder / "2026-27.json").write_text('[{"said": "a draft"}]', encoding="utf-8")
-    assert "a draft" not in json.dumps(everything(oil))
+def said(text, kind="promise", review="approved", **more):
+    """One row made of a sentence, as the collector writes it."""
+    promise = kind == "promise"
+    return {
+        "id": "row", "item": "row", "source": "CPCL" if promise else "PIB", "kind": kind,
+        "companies": ["CPCL"] if promise else [], "topics": [] if promise else ["prices"], "said": text,
+        "words_before": "Desalination line.", "document": "Annual report 2025-26" if promise else "LPG supply", "page": 152,
+        "said_on": None if promise else "2026-12-24", "said_by": "CPCL" if promise else "Government",
+        "due": "by May 2027" if promise else None, "due_by": "2027-05-31" if promise else None,
+        "status": "not due yet" if promise else None, "what_happened": None, "review": review, "decided_at": None,
+        "first_seen_at": "2026-12-29T02:16:59+05:30", "source_url": "https://source.example/report.pdf",
+        "result_url": "https://source.example/result.pdf", "raw_sha256": FINGERPRINT, **more,
+    }
+
+
+def put_said(root, source, *rows):
+    for kind, folder in (("promise", "promises"), ("statement", "government_statements")):
+        path = root / "exports" / source / folder / "2026-27.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps([row for row in rows if row["kind"] == kind]), encoding="utf-8")
+
+
+def test_an_approved_promise_is_shown_without_its_source(oil, tmp_path):
+    put_said(tmp_path, "companies", said("It will be ready by May 2027."))
+    assert oil.said()["promises"] == [{
+        "companies": ["CPCL"], "topics": [], "said": "It will be ready by May 2027.", "words_before": "Desalination line.",
+        "document": "Annual report 2025-26", "said_on": None, "said_by": "CPCL", "due": "by May 2027", "due_by": "2027-05-31",
+        "status": "not due yet", "what_happened": None, "first_seen": "2026-12-29"}]
+
+
+def test_what_the_government_said_and_promised_is_kept_apart(oil, tmp_path):
+    put_said(tmp_path, "government", said("The price is Rs. 942.", "statement"), said("The government will act by May 2027."))
+    shown = oil.said()
+    assert [row["said"] for row in shown["statements"]] == ["The price is Rs. 942."]
+    assert [row["said"] for row in shown["promises"]] == ["The government will act by May 2027."]
+
+
+def test_the_newest_statement_and_the_nearest_due_day_come_first(oil, tmp_path):
+    put_said(tmp_path, "government", said("old", "statement", said_on="2026-11-01"), said("new", "statement"))
+    put_said(tmp_path, "companies", said("later", due_by="2028-05-31"), said("sooner"))
+    shown = oil.said()
+    assert [row["said"] for row in shown["statements"]] == ["new", "old"]
+    assert [row["said"] for row in shown["promises"]] == ["sooner", "later"]
+
+
+@pytest.mark.parametrize("review", ["draft", "rejected", "something new"])
+def test_only_approved_sentences_are_sent(oil, tmp_path, review):
+    put_said(tmp_path, "companies", said("not for the page", review=review))
+    put_said(tmp_path, "government", said("not for the page", "statement", review=review))
+    assert "not for the page" not in json.dumps([oil.said(), *everything(oil)])
+
+
+def test_it_says_how_many_drafts_wait_for_a_person(oil, tmp_path):
+    put_said(tmp_path, "companies", said("a", review="draft"), said("b"), said("c", review="rejected"))
+    put_said(tmp_path, "government", said("d", "statement", review="draft"))
+    assert oil.said()["waiting"] == 2
+
+
+@pytest.mark.parametrize("address", ["https://a.example/x.pdf", "www.cpcl.co.in/investors", "cpcl.co.in", "help@cpcl.co.in"])
+def test_a_web_address_inside_a_sentence_is_left_out(oil, tmp_path, address):
+    put_said(tmp_path, "companies", said(f"See {address} for 28.5 km by May 2027.", what_happened=f"Done, {address}"))
+    [row] = oil.said()["promises"]
+    assert row["said"] == "See [address left out] for 28.5 km by May 2027."
+    assert row["what_happened"] == "Done, [address left out]"
+
+
+def test_damaged_sentences_are_reported(oil, tmp_path):
+    put_said(tmp_path, "companies", said("x"))
+    (tmp_path / "exports/companies/promises/2026-27.json").write_text('[{"said": "x"}]', encoding="utf-8")
+    with pytest.raises(ArchiveError, match="damaged"):
+        oil.said()
 
 
 def test_new_files_show_without_a_restart(oil, tmp_path):
@@ -259,6 +325,7 @@ def test_the_server_answers_each_part_of_the_page(site):
     assert site("/api/oil/figures", params={"dataset": "fuel_use", "unit": TONNES}).json()["rows"][0]["value"] == 19752
     assert site("/api/oil/changes").json()["rows"] == []
     assert site("/api/oil/companies").json()["results"] == []
+    assert site("/api/oil/said").json() == {"promises": [], "statements": [], "waiting": 0}
     assert site("/api/oil/figures", params={"dataset": "nosuch", "unit": TONNES}).status_code == 404
 
 

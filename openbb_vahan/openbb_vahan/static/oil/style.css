@@ -5,3 +5,6 @@
 .pick { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .pick select { max-width: 320px; }
 .chart svg { overflow: visible; } /* a long label under the last point */
+td.said { min-width: 320px; max-width: 620px; white-space: normal; text-align: left; }
+td.said small { display: block; opacity: .75; }
+td.source-name { min-width: 150px; max-width: 260px; white-space: normal; text-align: left; }

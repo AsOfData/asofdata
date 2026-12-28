@@ -613,3 +613,8 @@ test('the first item shown is the total with the latest figure', () => {
 test('kinds of period are offered only if there are any', () => {
   assert.deepEqual(oil.kindsOf([figure('A', '2025-26', 1, { period_type: 'financial year' }), figure('A', '2026-11', 1)]), { month: 'Months', 'financial year': 'Financial years' })
 })
+
+test('a promise that is due and that nobody has checked says so', () => {
+  assert.equal(oil.promiseStatus({ status: null }), 'due, result not checked yet')
+  assert.equal(oil.promiseStatus({ status: 'met' }), 'met')
+})

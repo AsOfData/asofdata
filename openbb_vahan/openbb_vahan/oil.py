@@ -1,25 +1,29 @@
 """Oil and gas for the dashboard, from the JSON files the collector makes.
 
 Those files say where each number came from. That is for us, to check a number or answer a buyer. The page
-gets only the fields named here, so no link, file name or fingerprint can reach a browser. Drafts that
-nobody has approved are not read at all.
+gets only the fields named here, so no link, file name or fingerprint can reach a browser. Of the promises
+and government statements, it gets only those that a person has approved.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
+from openbb_vahan import drafts
 from openbb_vahan.archive import ArchiveError, exports_folder
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import CloudCopy
 from openbb_vahan.company_feed import FILINGS
 from openbb_vahan.exports import Entry, beside_rows, exactly, fuel_rows, latest_versions, plain, result_rows
+from openbb_vahan.government_feed import GOVERNMENT
 from openbb_vahan.ppac_feed import PPAC
 
 CREDIT = "Source: PPAC, company filings. Compiled by AsOfData."
@@ -57,6 +61,8 @@ KNOWN_FROM = {
 }
 SAME = ("item", "company", "is_total", "period_type", "period", "financial_year", "value", "status")
 CHANGE = ("version", "previous_value", "difference", "only_digits_differ")
+SAID = ("companies", "topics", "said", "words_before", "document", "said_on", "said_by", "due", "due_by", "status", "what_happened")
+ADDRESS = re.compile(r"(?:https?://|www\.)[^\s,;]+|[\w.@-]*\w\.(?:com|org|net|gov|nic|co|in)\b(?:/[^\s,;]*)?")
 
 Row = dict[str, Any]
 
@@ -70,6 +76,16 @@ def _shown(entry: Entry) -> Row:
     return {**{name: entry[name] for name in SAME},
             "first_seen": _day(entry["first_seen_at"]), "known_on": _day(entry["known_at"]),
             "known_from": KNOWN_FROM[entry["known_on_basis"]], **{name: entry[name] for name in CHANGE}}
+
+
+def _without_address(value: Any) -> Any:
+    """A sentence can have a web address in it, and the page shows none."""
+    return ADDRESS.sub("[address left out]", value) if isinstance(value, str) else value
+
+
+def _said(entry: Entry) -> Row:
+    """What the page may have of a promise or statement."""
+    return {**{name: _without_address(entry[name]) for name in SAID}, "first_seen": _day(entry["first_seen_at"])}
 
 
 def _headline(title: str, now: Entry, before: Entry | None) -> Row:
@@ -118,8 +134,8 @@ class OilGas:
         self.lock = threading.Lock()
         self.read: dict[str, tuple[Any, list[Entry]]] = {}  # each file, as it was when we read it
 
-    def _file(self, name: str) -> list[Entry]:
-        """The values in one file, read again only if it changed."""
+    def _file(self, name: str, show: Callable[[Entry], Row]) -> list[Entry]:
+        """The rows of one file, read again only if it changed."""
         path = self.root / name
         try:
             found = path.stat()
@@ -128,19 +144,22 @@ class OilGas:
             if held is None or held[0] != state:
                 entries = json.loads(path.read_text(encoding="utf-8"))
                 for entry in entries:
-                    _shown(entry)  # has every field, or it is refused here
+                    show(entry)  # has every field, or it is refused here
                 held = self.read[name] = state, entries
         except (OSError, ValueError, KeyError, TypeError) as e:
             raise ArchiveError(f"{path.name} of {path.parent.name} is damaged: {type(e).__name__}") from e
         return held[1]
 
-    def _entries(self, source: str, datasets: tuple[str, ...]) -> list[Entry]:
+    def _rows(self, source: str, datasets: tuple[str, ...], show: Callable[[Entry], Row]) -> list[Entry]:
         folder = exports_folder(source)
         with self.lock:
             names = self.cloud.exports(source) if self.cloud else [
                 path.relative_to(self.root).as_posix() for path in (self.root / folder).rglob("*.json")]
             wanted = [name for name in sorted(names) if name.removeprefix(f"{folder}/").split("/")[0] in datasets]
-            return sorted((entry for name in wanted for entry in self._file(name)), key=lambda e: e["version"])
+            return [entry for name in wanted for entry in self._file(name, show)]
+
+    def _entries(self, source: str, datasets: tuple[str, ...]) -> list[Entry]:
+        return sorted(self._rows(source, datasets, _shown), key=lambda e: e["version"])
 
     def _official(self) -> list[Entry]:
         return self._entries(PPAC.id, tuple(OFFICIAL))
@@ -188,3 +207,13 @@ class OilGas:
                  "fuel_use_is_for": r["Fuel use is for"], "first_seen": r["First seen (IST)"].date().isoformat()}
                 for r in fuel_rows(official, filed, FILINGS.sells)]
         return {"results": results, "beside_ppac": ppac, "beside_fuel_use": fuel}
+
+    def said(self) -> Row:
+        """The promises and government statements that a person has approved, and how many wait for one."""
+        folders = tuple(drafts.FOLDERS.values())
+        found = [entry for feed in (FILINGS, GOVERNMENT) for entry in self._rows(feed.id, folders, _said)]
+        approved = [entry for entry in found if entry["review"] == drafts.APPROVED]
+        promises = sorted((e for e in approved if e["kind"] == "promise"), key=lambda e: e["due_by"])
+        statements = sorted((e for e in approved if e["kind"] == "statement"), key=lambda e: e["said_on"], reverse=True)
+        return {"promises": [_said(e) for e in promises], "statements": [_said(e) for e in statements],
+                "waiting": sum(entry["review"] == drafts.DRAFT for entry in found)}

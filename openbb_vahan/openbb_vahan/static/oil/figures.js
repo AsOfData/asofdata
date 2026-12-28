@@ -68,6 +68,9 @@ export function firstItem(rows) {
   return (totals.length ? totals : now.slice(0, 1)).reduce((top, row) => ((row.value ?? 0) > (top.value ?? 0) ? row : top)).item
 }
 
+// A promise has no status once its day has passed, until a person has checked the result.
+export const promiseStatus = (row) => row.status ?? 'due, result not checked yet'
+
 export function kindsOf(rows) {
   const there = new Set(rows.map((row) => row.period_type))
   return Object.fromEntries(Object.entries(KINDS).filter(([kind]) => there.has(kind)))

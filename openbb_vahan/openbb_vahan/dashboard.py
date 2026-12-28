@@ -125,6 +125,10 @@ def _oil_routes(oil: OilGas) -> APIRouter:
     def companies() -> dict[str, Any]:
         return oil.companies()
 
+    @api.get("/said")
+    def said() -> dict[str, Any]:
+        return oil.said()
+
     return api
 
 

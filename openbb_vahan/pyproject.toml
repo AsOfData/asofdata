@@ -12,6 +12,7 @@ dependencies = [
     "huggingface_hub>=2.8",
     "keyring",
     "openpyxl",
+    "pdfplumber",
     "pyarrow",
     "uvicorn",
     "xlrd",

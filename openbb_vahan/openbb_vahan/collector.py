@@ -19,11 +19,12 @@ import calendar
 import io
 import json
 import logging
+import re
 import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -40,11 +41,12 @@ from openbb_vahan.feed import Count, Feed, Keep, Reading, SourceRefused, Table
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError, upload
 from openbb_vahan.joined import join_months
-from openbb_vahan.record_index import update
+from openbb_vahan.record_index import saved_records, update
 
 log = logging.getLogger(__name__)
 
 STATE = "ALL"
+SILENCES = 3  # old reports in a row without an answer, after which we leave the site alone
 SCHEMA_VERSION = 3  # 2 added is_additive, 3 added published_at; raise this whenever the columns or their meaning change
 
 DIGITS, PLACES = 38, 10  # of a decimal: 28 digits before the point and 10 after
@@ -75,9 +77,11 @@ def _period_end(frequency: str, start: date) -> date:
     """The last day of the period that starts on this day."""
     if frequency == "D":
         return start
-    months = {"M": 1, "Q": 3}[frequency]
-    if start.day != 1 or (start.month - 1) % months:
+    if start.day != 1 or (frequency == "Q" and start.month % 3 != 1):
         raise ValueError(f"{start} does not start a period")
+    if frequency == "A":  # a year can start in any month, as financial years do
+        return start.replace(year=start.year + 1) - timedelta(days=1)
+    months = {"M": 1, "Q": 3}[frequency]
     last_month = start.month + months - 1
     return date(start.year, last_month, calendar.monthrange(start.year, last_month)[1])
 
@@ -96,7 +100,8 @@ def _to_rows(feed: Feed, dimension: str, counts: list[Count], asked: datetime, *
     measure = feed.measure(dimension)
     rows = []
     for count in counts:
-        end = _period_end(measure.frequency, count.period_start)
+        frequency = count.frequency or measure.frequency
+        end = _period_end(frequency, count.period_start)
         if count.period_start > asked.date():
             continue
         if not _is_exact(count.value, feed.decimals):
@@ -111,7 +116,7 @@ def _to_rows(feed: Feed, dimension: str, counts: list[Count], asked: datetime, *
             "entity": count.name,
             "period_start": count.period_start,
             "period_end": end,
-            "frequency": measure.frequency,
+            "frequency": frequency,
             # Judged by when we asked: the source may have counted before a midnight that passed since.
             "is_period_complete": end < asked.date(),
             "value": count.value,
@@ -190,7 +195,7 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
             raise
 
     rows: list[dict[str, Any]] = []
-    said: dict[str, str] = {}
+    said: dict[str, Any] = {}
     error = None
     asked = datetime.now(IST)
     try:
@@ -207,6 +212,12 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
             said["source_modified"] = reading.modified.isoformat()
         if reading.status:
             said["source_status"] = reading.status
+        if about := reading.recovered:
+            said["recovered"] = {
+                "uploaded_at": about.uploaded_at.isoformat(), "report": f"{about.report:%Y-%m}",
+                "older_date_in_file_name": about.older_date.isoformat() if about.older_date else None}
+        if reading.needs_review:
+            said["needs_review"] = reading.needs_review
     except Exception as e:  # one table's surprise must not cost us the others
         if disk_problems:
             raise  # trying again won't help
@@ -237,6 +248,13 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
 
 def _is_refusal(record: dict[str, Any]) -> bool:
     return str(record["error"]).startswith(f"{SourceRefused.__name__}:")
+
+
+def _is_silent(results: list[dict[str, Any]]) -> bool:
+    """Whether the site let the last few connections go unanswered."""
+    last = results[-SILENCES:]
+    return len(last) == SILENCES and all(
+        re.match("(Connect|Read)?(Timeout|ConnectionError)", str(record["error"])) for record in last)
 
 
 def collect(root: Path, feed: Feed, tables: list[Table], attempts: int | None = None,
@@ -288,7 +306,9 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
     if feed.describe:
         try:
             summary = export(args.data_dir, feed)
-            outcome |= {"values": f"{summary.new} new, {len(summary.changes)} changed", "changes": summary.changes}
+            said = f"{summary.new} new, {len(summary.changes)} changed"
+            said += f", {summary.recovered} recovered" if summary.recovered else ""
+            outcome |= {"values": said, "changes": summary.changes}
             print(f"Values: {outcome['values']}")
         except (ArchiveError, OSError, ValueError, KeyError, TypeError) as e:
             # The numbers are safe, and the next run makes the files again.
@@ -321,24 +341,39 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
     return 0 if emailed else 2
 
 
+def _not_saved(root: Path, feed: Feed, tables: list[Table]) -> list[Table]:
+    """The old reports that are not in the archive yet, with those that arrived but could not be read at the end."""
+    records = [json.loads(text) for text in saved_records(root, feed.id).values()]
+    saved = {(record["dimension"], record["year"]) for record in records if record["error"] is None}
+    arrived = {(record["dimension"], record["year"]) for record in records if record["sha256"]}
+    return sorted((table for table in tables if table not in saved), key=lambda table: table in arrived)
+
+
 def _run_feed(args: argparse.Namespace, feed: Feed) -> int:
     """Collect one feed, upload it if asked, and report it. Returns its exit code."""
     started = datetime.now(IST)
     tables: list[Table] = []
     results: list[dict[str, Any]] = []
-    until = time.monotonic() + feed.time_limit
+    limit = feed.recover_limit if args.recover else feed.time_limit
+    until = time.monotonic() + limit
+    attempts = 1 if args.recover else None  # a large file that cannot be read will not read better at once
     try:
-        tables = feed.tables(started)
+        if args.recover and feed.recover:
+            tables = _not_saved(args.data_dir, feed, feed.recover(started))
+        else:
+            tables = feed.tables(started)
         if args.history and feed.history:
             tables += [table for table in feed.history(started) if table not in tables]
         for table in tables:
             if time.monotonic() >= until:
-                limit = feed.time_limit
                 shown = f"{limit / 60:g} minutes" if limit >= 60 else f"{limit:g} seconds"
                 return _finish(args, feed, started, tables, results, stopped=f"time limit of {shown} reached")
-            results += collect(args.data_dir, feed, [table], sleep=time.sleep, until=until)
+            results += collect(args.data_dir, feed, [table], attempts, sleep=time.sleep, until=until)
             if results and _is_refusal(results[-1]):
                 return _finish(args, feed, started, tables, results, stopped="the site refused us")
+            if args.recover and _is_silent(results):
+                return _finish(args, feed, started, tables, results,
+                               stopped="the site stopped answering; run it again later, and it goes on from here")
     except Exception as e:
         _finish(args, feed, started, tables, results, stopped=f"{type(e).__name__}: {e}")
         raise
@@ -358,6 +393,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="collect only this feed; can be repeated (default: every feed)")
     parser.add_argument("--history", action="store_true",
                         help="also collect the earlier years of a feed that has them; needed once")
+    parser.add_argument("--recover", action="store_true",
+                        help="instead of today's tables, save old reports that a feed can read history from")
     parser.add_argument("--hf-dataset", metavar="OWNER/NAME",
                         help="private Hugging Face dataset to copy the archive to")
     args = parser.parse_args(argv)
@@ -365,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
     codes = []
     crashes: list[Exception] = []
     for name, feed in FEEDS.items():
-        if args.feed and name not in args.feed:
+        if (args.feed and name not in args.feed) or (args.recover and not feed.recover):
             continue
         try:
             codes.append(_run_feed(args, feed))

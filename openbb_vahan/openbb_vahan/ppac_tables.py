@@ -137,7 +137,7 @@ def _in_this_style(found: Iterable[str], table: ReplyTable) -> frozenset[str]:
     return table.names.union(*(next((style for style in group if style <= held), group[0]) for group in table.styles))
 
 
-def _check_sums(cells: Cells, names: Iterable[str], sums: Iterable[Sum], step: Decimal) -> None:
+def check_sums(cells: Cells, names: Iterable[str], sums: Iterable[Sum], step: Decimal) -> None:
     """Compare each total with its parts, allowing for each of them having been rounded.
 
     names: every row, because a total this year does not have is not checked, but an empty one is.
@@ -225,7 +225,7 @@ def read_reply(name: str, year: int, content: bytes, today: date) -> Reading:
     late = min((period for _, period in cells if period > today), default=None)
     if late:
         raise PpacError(f"the table has numbers for {late:%Y-%m}, which has not started; is it another year's?")
-    _check_sums(cells, names, table.sums, table.step)
+    check_sums(cells, names, table.sums, table.step)
     try:
         modified = max(datetime.strptime(_text(row["modified_date"]), "%d-%m-%Y").date() for row in rows)
     except ValueError as e:
@@ -239,15 +239,15 @@ def _within(section: str, *leave_out: str) -> Callable[[str], bool]:
     return lambda name: name.startswith(f"{section}: ") and name not in out
 
 
-def _company_rows(*starts: str) -> Callable[[str], bool]:
+def company_rows(*starts: str) -> Callable[[str], bool]:
     return lambda name: name.startswith(starts) and not is_total(name)
 
 
-def _all_parts(name: str) -> bool:
+def all_parts(name: str) -> bool:
     return not is_total(name)
 
 
-def _one_of(*names: str) -> Callable[[str], bool]:
+def one_of(*names: str) -> Callable[[str], bool]:
     return lambda name: name in names
 
 
@@ -260,8 +260,8 @@ def _trade(report_by: int, unit: str) -> ReplyTable:
         frozenset([*(f"Import: {n}" for n in ("CRUDE OIL", *imports, "PRODUCT IMPORT", "TOTAL IMPORT")),
                    *(f"Export: {n}" for n in (*exports, "TOTAL PRODUCT EXPORT")), "NET IMPORT"]),
         sections={"IMPORT": "Import", "PRODUCT EXPORT": "Export"},
-        sums=(Sum("Import: PRODUCT IMPORT", _one_of(*(f"Import: {n}" for n in imports))),
-              Sum("Import: TOTAL IMPORT", _one_of("Import: CRUDE OIL", "Import: PRODUCT IMPORT")),
+        sums=(Sum("Import: PRODUCT IMPORT", one_of(*(f"Import: {n}" for n in imports))),
+              Sum("Import: TOTAL IMPORT", one_of("Import: CRUDE OIL", "Import: PRODUCT IMPORT")),
               Sum("Export: TOTAL PRODUCT EXPORT", _within("Export"))))
 
 
@@ -285,25 +285,25 @@ REPLIES: dict[str, ReplyTable] = {
         sometimes=frozenset({"HRRL, PACHPADRA, RAJASTHAN"}),  # it started in 2026
         styles=((frozenset({"BPCL-BINA"}), frozenset({"BORL-BINA"})),
                 (frozenset({"HPCL-TOTAL"}), frozenset({"HPCL & JV-TOTAL"}))),
-        sums=(Sum("IOCL TOTAL", _company_rows("IOCL-")), Sum("CPCL-TOTAL", _company_rows("CPCL-")),
-              Sum("BPCL-TOTAL", _company_rows("BPCL-", "BORL-")), Sum("ONGC TOTAL", _company_rows("ONGC-", "MRPL-")),
+        sums=(Sum("IOCL TOTAL", company_rows("IOCL-")), Sum("CPCL-TOTAL", company_rows("CPCL-")),
+              Sum("BPCL-TOTAL", company_rows("BPCL-", "BORL-")), Sum("ONGC TOTAL", company_rows("ONGC-", "MRPL-")),
               # Until 2025-26 this total had the HMEL joint venture in it.
-              Sum("HPCL-TOTAL", _company_rows("HPCL-"), or_parts=_company_rows("HPCL-", "HMEL-")),
-              Sum("HPCL & JV-TOTAL", _company_rows("HPCL-", "HMEL-")),
-              Sum("RIL TOTAL", _company_rows("RIL")),
-              Sum("GRAND TOTAL", _all_parts))),
+              Sum("HPCL-TOTAL", company_rows("HPCL-"), or_parts=company_rows("HPCL-", "HMEL-")),
+              Sum("HPCL & JV-TOTAL", company_rows("HPCL-", "HMEL-")),
+              Sum("RIL TOTAL", company_rows("RIL")),
+              Sum("GRAND TOTAL", all_parts))),
     "fuel_use": ReplyTable(
         "getConsumptionPetroleumProductsData", 1, 43, Measure("fuel used", TONNES, url=f"{SITE}/consumption/products-wise"),
         frozenset({"LPG", "Naphtha", "MS", "ATF", "SKO", "HSD", "LDO", "Lubricants & Greases", "FO & LSHS", "Bitumen",
                    "Petroleum coke", "Others", "TOTAL"}),
-        sums=(Sum("TOTAL", _all_parts),)),
+        sums=(Sum("TOTAL", all_parts),)),
     "fuel_produced": ReplyTable(
         "getPetroleumProductData", 1, 42, Measure("fuel produced", TONNES, url=f"{SITE}/production/petroleum-products"),
         frozenset({"LPG", "NAPHTHA", "MS-VI", "MS Others", "ATF", "SKO", "HSD-VI", "HSD Others", "LDO", "LUBES", "FO",
                    "BITUMEN", "RPC/Petcoke", "Others", "TOTAL", "REFINERIES", "FRACTIONATORS"}),
         sometimes=frozenset({"HSD-IV"}),
         styles=((frozenset({"LSHS"}), frozenset({"LSHS/HPS"})),),
-        sums=(Sum("TOTAL", _all_parts), Sum("TOTAL", _one_of("REFINERIES", "FRACTIONATORS")))),
+        sums=(Sum("TOTAL", all_parts), Sum("TOTAL", one_of("REFINERIES", "FRACTIONATORS")))),
     "crude_produced": ReplyTable(
         "getProduction", 1, 3, Measure("crude oil produced", "million tonnes", url=f"{SITE}/production/indigenous-crude-oil"),
         frozenset({"Total crude oil", "Condensate", "Total ( Crude oil + Condensate)"}),
@@ -313,13 +313,13 @@ REPLIES: dict[str, ReplyTable] = {
                  frozenset({"Nomination Blocks-ONGC", "Nomination Blocks-OIL", "Nomination total (Crude Oil)",
                             "PSC/RSC -PSU/Pvt/JV"}),
                  frozenset({"ONGC", "OIL", "PSU total (Crude Oil)", "JVC/ Private"})),),
-        sums=(Sum("Nomination Blocks Total (Crude Oil)", _one_of("ONGC (Nomination)", "OIL (Nomination)")),
-              Sum("Nomination total (Crude Oil)", _one_of("Nomination Blocks-ONGC", "Nomination Blocks-OIL")),
-              Sum("PSU total (Crude Oil)", _one_of("ONGC", "OIL")),
-              Sum("Total crude oil", _one_of("Nomination Blocks Total (Crude Oil)", "PSC/RSC Regime",
+        sums=(Sum("Nomination Blocks Total (Crude Oil)", one_of("ONGC (Nomination)", "OIL (Nomination)")),
+              Sum("Nomination total (Crude Oil)", one_of("Nomination Blocks-ONGC", "Nomination Blocks-OIL")),
+              Sum("PSU total (Crude Oil)", one_of("ONGC", "OIL")),
+              Sum("Total crude oil", one_of("Nomination Blocks Total (Crude Oil)", "PSC/RSC Regime",
                                              "Nomination total (Crude Oil)", "PSC/RSC -PSU/Pvt/JV",
                                              "PSU total (Crude Oil)", "JVC/ Private")),
-              Sum("Total ( Crude oil + Condensate)", _one_of("Total crude oil", "Condensate"))),
+              Sum("Total ( Crude oil + Condensate)", one_of("Total crude oil", "Condensate"))),
         step=Decimal("0.01")),
     "trade_quantity": _trade(1, TONNES),
     "trade_value": _trade(3, "million US dollars"),
@@ -328,9 +328,9 @@ REPLIES: dict[str, ReplyTable] = {
         frozenset(f"{part}: {name}" for part in GAS_PARTS for name in (*ONSHORE, *OFFSHORE, *GAS_TOTALS)),
         sections={"Gross Production :": GAS_PARTS[0], "Net Production1": GAS_PARTS[1]},
         sums=tuple(check for part in GAS_PARTS for check in (
-            Sum(f"{part}: {GAS_TOTALS[0]}", _one_of(*(f"{part}: {name}" for name in ONSHORE))),
-            Sum(f"{part}: {GAS_TOTALS[1]}", _one_of(*(f"{part}: {name}" for name in OFFSHORE))),
-            Sum(f"{part}: {GAS_TOTALS[2]}", _one_of(*(f"{part}: {name}" for name in GAS_TOTALS[:2])))))),
+            Sum(f"{part}: {GAS_TOTALS[0]}", one_of(*(f"{part}: {name}" for name in ONSHORE))),
+            Sum(f"{part}: {GAS_TOTALS[1]}", one_of(*(f"{part}: {name}" for name in OFFSHORE))),
+            Sum(f"{part}: {GAS_TOTALS[2]}", one_of(*(f"{part}: {name}" for name in GAS_TOTALS[:2])))))),
     "crude_price": ReplyTable(
         "getInternationalPricesCrudeOil", 4, 30,
         Measure("crude oil price", "US dollars a barrel", additive=False, url=f"{SITE}/prices/international-prices-of-crude-oil"),
@@ -455,7 +455,7 @@ def _read_gas_use(book: dict[str, list[list[Any]]]) -> Reading:
         for name, row in table.items():
             for i, kind in enumerate(KINDS):
                 _add(cells, f"{name}: {kind}", month, _number(row[column + i]))
-    _check_sums(cells, [name for name, _ in cells], [Sum(f"Total: {kind}", lambda name, kind=kind: name.endswith(f": {kind}"))  # type: ignore[misc]
+    check_sums(cells, [name for name, _ in cells], [Sum(f"Total: {kind}", lambda name, kind=kind: name.endswith(f": {kind}"))  # type: ignore[misc]
                         for kind in KINDS], Decimal(1))
     return Reading(_counts(cells), _updated(notes), _status(notes))
 
@@ -499,7 +499,7 @@ def _read_outlets(book: dict[str, list[list[Any]]]) -> Reading:
         if name == ALL_INDIA:
             break
     _check_names(names, STATES | {f"Region total: {region}" for region in REGIONS} | {ALL_INDIA})
-    _check_sums(cells, names, [Sum(ALL_INDIA, _all_parts)], Decimal(1))
+    check_sums(cells, names, [Sum(ALL_INDIA, all_parts)], Decimal(1))
     return Reading(_counts(cells), _updated(_notes(rows)), _status(_notes(rows)))
 
 
@@ -526,7 +526,7 @@ def _read_capacity(book: dict[str, list[list[Any]]]) -> Reading:
         names.append(name)
         _add(cells, name, day, _number(row[column]))
     _check_names(names, REFINERIES)
-    _check_sums(cells, names, [Sum(ALL_INDIA, _all_parts)], Decimal(1))
+    check_sums(cells, names, [Sum(ALL_INDIA, all_parts)], Decimal(1))
     return Reading(_counts(cells), _updated(_notes(rows)), _status(_notes(rows)))
 
 

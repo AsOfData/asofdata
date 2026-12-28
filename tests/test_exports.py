@@ -16,7 +16,7 @@ from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
 from openbb_vahan.collector import collect, main
 from openbb_vahan.exports import export
-from openbb_vahan.feed import Count, Item, Measure, Reading
+from openbb_vahan.feed import Count, Item, Measure, Reading, Recovered
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError, upload
 from openbb_vahan.ppac_feed import PPAC
@@ -32,6 +32,7 @@ def describe(table, name):
 
 BOATS = replace(
     FLIGHTS, id="boats", name="Boats", decimals=True, describe=describe, tables=lambda now: [("sailed", 2026)],
+    printed_to={"tens of boats": Decimal("0.1")},
     measures={"sailed": Measure("boats sailed", "boats", url="https://boats.example/sailed"),
               "berths": Measure("berths", "berths", additive=False, frequency="D")})
 
@@ -40,7 +41,10 @@ BOATS = replace(
 def day(monkeypatch, tmp_path):
     """Collect one table on a day of December 2026 and make the files. Returns what changed."""
 
-    def on(number, *counts, table=("sailed", 2026), content=None, make=True, fails=None, hour=20, minute=0, **said):
+    def on(number, *counts, table=("sailed", 2026), content=None, make=True, fails=None, hour=20, minute=0,
+           printed=False, **said):
+        if printed:
+            counts = [replace(count, unit="tens of boats") for count in counts]
         when = datetime(2026, 12, number, hour, minute, tzinfo=IST)
 
         def fetch(dimension, year, keep):
@@ -84,8 +88,9 @@ def test_an_entry_says_what_where_and_when(day, tmp_path):
         "source": "Boats", "dataset": "sailed", "company": "BIG", "item": "BIG AIR", "source_item": "BIG AIR",
         "is_total": False, "period_type": "month", "period": "2026-11", "financial_year": "2026-27", "value": 1524,
         "unit": "boats", "status": "provisional", "first_seen_at": "2026-12-20T20:00:00+05:30",
+        "known_at": "2026-12-20T20:00:00+05:30", "source_report": None, "older_date_in_file_name": None,
         "source_modified": "2026-12-15", "known_on_basis": "our download", "version": 1, "previous_value": None,
-        "difference": None, "source_url": "https://boats.example/sailed",
+        "difference": None, "only_digits_differ": None, "source_url": "https://boats.example/sailed",
     }
 
 
@@ -173,6 +178,120 @@ def test_a_table_missing_from_this_pc_leaves_the_files_alone(day, tmp_path):
     with pytest.raises(ArchiveError, match="missing"):
         export(tmp_path, BOATS)
     assert (tmp_path / "exports" / "boats" / "sailed" / "2026-27.json").read_bytes() == before
+
+
+# History recovered from old reports
+
+
+def report(month, uploaded, older=None):
+    """An old report about a month of 2026, whose file name says when it was put up."""
+    return Recovered(datetime(2026, *uploaded, tzinfo=IST), date(2026, month, 1),
+                     older and date(2026, *older))
+
+
+def recovered(day, number, value, about, period=NOVEMBER, **more):
+    return day(number, Count("BIG AIR", period, value, unit="boats"), table=("sailed_past", int(about.uploaded_at.timestamp())),
+               recovered=about, **more)
+
+
+def test_a_recovered_number_is_older_than_our_download_and_says_how_it_is_known(day, tmp_path):
+    day(20, Count("BIG AIR", NOVEMBER, 6))
+    recovered(day, 21, 5, report(11, (12, 10), older=(12, 5)))
+    old, new = entries(tmp_path)
+    assert (old["version"], old["value"], old["known_on_basis"]) == (1, 5, "from file name")
+    assert (old["known_at"], old["first_seen_at"]) == ("2026-12-10T00:00:00+05:30", "2026-12-21T20:00:00+05:30")
+    assert (old["source_report"], old["older_date_in_file_name"]) == ("2026-11", "2026-12-05")
+    assert (new["version"], new["value"], new["previous_value"], new["difference"]) == (2, 6, 5, 1)
+    assert (new["known_on_basis"], new["known_at"]) == ("our download", "2026-12-20T20:00:00+05:30")
+
+
+def test_the_day_we_first_saw_a_number_does_not_move_when_an_old_report_has_it_too(day, tmp_path):
+    day(20, Count("BIG AIR", NOVEMBER, 5))
+    summary = recovered(day, 25, 5, report(11, (12, 10)))
+    [entry] = entries(tmp_path)
+    assert (entry["known_at"][:10], entry["first_seen_at"][:10]) == ("2026-12-10", "2026-12-20")
+    assert summary.recovered == 1
+
+
+def test_old_reports_are_in_the_order_of_their_months_not_of_their_uploads(day, tmp_path):
+    """PPAC put March's report up again in October. Its numbers did not come back then."""
+    january = date(2026, 1, 1)
+    recovered(day, 20, 5, report(3, (10, 29)), january)
+    recovered(day, 21, 7, report(4, (7, 17)), january)
+    recovered(day, 22, 7, report(5, (7, 18)), january)
+    day(23, Count("BIG AIR", january, 8))
+    assert [(e["version"], e["value"], e["source_report"]) for e in entries(tmp_path)] == [
+        (1, 5, "2026-03"), (2, 7, "2026-04"), (3, 8, None)]
+
+
+def test_two_uploads_of_one_report_are_in_the_order_they_were_put_up(day, tmp_path):
+    recovered(day, 20, 6, report(11, (12, 12)))
+    recovered(day, 21, 5, report(11, (12, 10)))
+    assert [e["value"] for e in entries(tmp_path)] == [5, 6]
+
+
+def test_a_report_put_up_after_our_download_is_a_later_version(day, tmp_path):
+    day(1, Count("BIG AIR", NOVEMBER, 6))
+    recovered(day, 21, 5, report(11, (12, 10)))
+    assert [(e["value"], e["known_on_basis"]) for e in entries(tmp_path)] == [(6, "our download"), (5, "from file name")]
+
+
+def test_every_number_is_kept_with_the_decimals_it_was_printed_with(day, tmp_path):
+    """Nothing is rounded or left out. A difference that is only fewer digits says so, and is no revision."""
+    for number, month, value in ((20, 9, "0.28"), (21, 10, "0.3"), (22, 11, "0.4"), (23, 12, "0.41")):
+        recovered(day, number, Decimal(value), report(month, (12, month)), period=date(2026, 9, 1), printed=True)
+    assert [(e["value"], e["only_digits_differ"]) for e in entries(tmp_path)] == [
+        (0.28, None), (0.3, True), (0.4, False), (0.41, True)]
+    assert [(r["New value"], r["Only digits differ"]) for r in sheet(tmp_path, "Changes")] == [
+        (0.3, "yes"), (0.4, "no"), (0.41, "yes")]
+
+
+def test_a_small_change_with_as_many_digits_is_a_change(day, tmp_path):
+    for number, month, value in ((20, 9, "0.28"), (21, 10, "0.31"), (22, 11, "8"), (23, 12, "8.3")):
+        recovered(day, number, Decimal(value), report(month, (12, month)), period=date(2026, 9, 1), printed=True)
+    assert [e["only_digits_differ"] for e in entries(tmp_path)] == [None, False, False, False]
+
+
+def test_a_whole_number_printed_with_a_decimal_keeps_it(day, tmp_path):
+    recovered(day, 20, Decimal("8.0"), report(11, (12, 10)), printed=True)
+    text = (tmp_path / "exports" / "boats" / "sailed" / "2026-27.json").read_text()
+    assert '"value": 8.0' in text
+    book = openpyxl.load_workbook(tmp_path / "exports" / "boats" / "boats.xlsx")
+    head, row = book["Latest values"].iter_rows()
+    assert row[[c.value for c in head].index("Value")].number_format == "0.0#########"
+
+
+def test_a_financial_year_is_one_number(day, tmp_path):
+    day(20, Count("BIG AIR", date(2025, 4, 1), 60, frequency="A"), Count("BIG AIR", date(2025, 4, 1), 5))
+    assert [(e["period_type"], e["period"], e["financial_year"], e["value"]) for e in entries(tmp_path)] == [
+        ("month", "2025-04", "2025-26", 5), ("financial year", "2025-26", "2025-26", 60)]
+    rows = sheet(tmp_path, "Latest values")
+    assert [(r["Period type"], r["Period"], r["Value"]) for r in rows] == [
+        ("month", datetime(2025, 4, 1), 5), ("financial year", datetime(2025, 4, 1), 60)]
+    assert [r["Value"] for r in sheet(tmp_path, "PPAC monthly")] == [5]
+
+
+def test_recovered_numbers_are_not_news(day, tmp_path):
+    """They are old. The run log and the email say how many there are, and the runs before keep their lines."""
+    day(20, Count("BIG AIR", NOVEMBER, 6))
+    summary = recovered(day, 21, 5, report(11, (12, 10)), needs_review=["fuel use: no such table"])
+    assert (summary.new, summary.changes, summary.recovered) == (0, [], 1)
+    assert [(r["New values"], r["Changed values"], r["Recovered values"], r["Result"]) for r in sheet(tmp_path, "Run log")] == [
+        (1, 0, 0, "1 new, 0 changed"), (0, 0, 1, "1 recovered")]
+
+
+def test_the_sources_say_which_report_and_what_needs_review(day, tmp_path):
+    recovered(day, 21, 5, report(11, (12, 10)), needs_review=["fuel use: no such table"])
+    [row] = sheet(tmp_path, "Sources")
+    assert (row["Financial year"], row["Report"], row["Date in file name (IST)"], row["Needs review"]) == (
+        None, "2026-11", datetime(2026, 12, 10), "fuel use: no such table")
+
+
+def test_the_sheets_show_when_a_recovered_number_was_known(day, tmp_path):
+    recovered(day, 21, 5, report(11, (12, 10)))
+    [row] = sheet(tmp_path, "Latest values")
+    assert (row["Known on (IST)"], row["Date known from"], row["First seen (IST)"], row["Report"]) == (
+        datetime(2026, 12, 10), "from file name", datetime(2026, 12, 21, 20), "2026-11")
 
 
 # Excel
@@ -321,6 +440,36 @@ def test_values_only_the_copy_has_are_never_overwritten(day, tmp_path, hub):
         upload(tmp_path, DATASET, "boats")
     assert hub.files[JSON] == older
     assert any("boats-20261221" in name for name in hub.files)
+
+
+def test_recovered_history_replaces_the_files_in_the_copy(day, tmp_path, hub):
+    """The number we saw is still there, now known from an earlier day, and so is no longer news on ours."""
+    day(20, Count("BIG AIR", NOVEMBER, 5))
+    upload(tmp_path, DATASET, "boats")
+    recovered(day, 21, 5, report(11, (12, 10)))
+    upload(tmp_path, DATASET, "boats")
+    assert hub.files[JSON] == (tmp_path / JSON).read_bytes()
+
+
+def test_files_from_before_known_at_was_added_are_replaced(day, tmp_path, hub):
+    day(20, Count("BIG AIR", NOVEMBER, 5))
+    upload(tmp_path, DATASET, "boats")
+    [held] = json.loads(hub.files[JSON])
+    del held["known_at"]
+    hub.change(JSON, json.dumps([held]).encode())
+    day(21, Count("BIG AIR", NOVEMBER, 6))
+    upload(tmp_path, DATASET, "boats")
+    assert hub.files[JSON] == (tmp_path / JSON).read_bytes()
+
+
+def test_an_earlier_date_only_the_copy_has_is_never_overwritten(day, tmp_path, hub):
+    day(20, Count("BIG AIR", NOVEMBER, 5))
+    upload(tmp_path, DATASET, "boats")
+    [held] = json.loads(hub.files[JSON])
+    hub.change(JSON, json.dumps([{**held, "known_at": "2026-12-01T20:00:00+05:30"}]).encode())
+    day(21, Count("BIG AIR", NOVEMBER, 6))
+    with pytest.raises(UploadError, match="has values this PC does not"):
+        upload(tmp_path, DATASET, "boats")
 
 
 # PPAC

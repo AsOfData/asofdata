@@ -15,7 +15,7 @@ Keep = Callable[[bytes], None]
 Link = dict[str, str]  # one row of a company map: nse_symbol, listed_parent, relation, verified, note and dates
 Links = dict[str, list[Link]]  # name at the source -> the listed company behind it, one row for each stretch of time
 
-FREQUENCIES = {"D": "daily", "M": "monthly", "Q": "quarterly"}  # the codes FRED uses
+FREQUENCIES = {"D": "daily", "M": "monthly", "Q": "quarterly", "A": "yearly"}  # the codes FRED uses
 
 
 class SourceRefused(RuntimeError):
@@ -47,12 +47,17 @@ class Count:
     """One number as the source gives it."""
 
     name: str
-    period_start: date  # the day itself, or the first day of the month or quarter
+    period_start: date  # the day itself, or the first day of the month, quarter or year
     value: int | Decimal  # never a float, which cannot hold a number like 0.1 exactly
     # When the source says it published this number, with a time zone. Leave it out if the source does not say.
     # If it gives only a date, use the last second of that day there, so no number looks public too early.
     published_at: datetime | None = None
     unit: str | None = None  # if it is not the same for the whole table
+    frequency: str | None = None  # the same
+
+    def __post_init__(self) -> None:
+        if self.frequency is not None:
+            _check_frequency(self.frequency)
 
 
 @dataclass(frozen=True)
@@ -70,12 +75,23 @@ class Measure:
 
 
 @dataclass(frozen=True)
+class Recovered:
+    """Where an old report stands in time, by its file name. None of this is when we saw it."""
+
+    uploaded_at: datetime  # with a time zone; some files were put up again later than this report first came out
+    report: date  # the first day of the month it is about
+    older_date: date | None = None  # an earlier date that is also in the file name
+
+
+@dataclass(frozen=True)
 class Reading:
     """A table's numbers, with what the source says about the whole file."""
 
     counts: list[Count]
     modified: date | None = None  # the source's own date for the file, which is not when we saw it
     status: str | None = None  # such as provisional
+    recovered: Recovered | None = None  # for an old report
+    needs_review: list[str] = field(default_factory=list)  # parts that a person must look at, and why
 
 
 @dataclass(frozen=True)
@@ -114,9 +130,14 @@ class Feed:
     wait: float = 30  # seconds between tries
     measures: dict[str, Measure] = field(default_factory=dict)  # for each breakdown that is not as described above
     history: Callable[[datetime], list[Table]] | None = None  # every table there is, for a first run with --history
+    recover: Callable[[datetime], list[Table]] | None = None  # old reports, saved once with --recover
+    recover_limit: float = 6 * 60 * 60  # seconds for those; a run that stops here goes on at the next
     shown: bool = True  # whether the dashboard has it
     # What a breakdown's row is. A feed that has this gets JSON and Excel files after each run.
     describe: Callable[[str, str], Item] | None = None
+    # Units of numbers that a source prints with more digits in one report than in another, and the fewest it uses:
+    # 0.1 is one decimal. Every number is kept as printed. A difference that comes only from fewer digits is marked.
+    printed_to: dict[str, Decimal] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         _check_frequency(self.frequency)

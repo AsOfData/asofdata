@@ -85,6 +85,23 @@ class Recovered:
 
 
 @dataclass(frozen=True)
+class Draft:
+    """A sentence from a document, exactly as it is there. It counts only once a person has approved it."""
+
+    kind: str  # statement, or promise
+    said: str
+    about: str = ""  # the sentence before it, because "it will be ready in May" does not say what
+    said_on: date | None = None  # by the document's own date
+    said_by: str = ""
+    document: str = ""
+    page: int | None = None
+    companies: list[str] = field(default_factory=list)
+    topics: list[str] = field(default_factory=list)
+    due: str | None = None  # the words that say until when
+    due_by: date | None = None  # the last day these allow
+
+
+@dataclass(frozen=True)
 class Reading:
     """A table's numbers, with what the source says about the whole file."""
 
@@ -95,6 +112,8 @@ class Reading:
     address: str | None = None  # of the file itself, if the table's page has many
     from_scans: list[str] = field(default_factory=list)  # names of counts read from a picture, not from text
     needs_review: list[str] = field(default_factory=list)  # parts that a person must look at, and why
+    drafts: list[Draft] = field(default_factory=list)
+    decision: dict[str, Any] | None = None  # what a person decided about a draft
 
 
 @dataclass(frozen=True)
@@ -144,6 +163,7 @@ class Feed:
     once: bool = False  # whether its files never change, so that one we have saved is not asked for again
     workbook: bool = True  # whether it has an Excel file of its own, besides the JSON
     beside: Feed | None = None  # companies' own figures, which this feed's Excel file sets against its official ones
+    quotes: tuple[Feed, ...] = ()  # feeds whose drafts of promises and statements are in this feed's Excel file
     sells: dict[str, str] = field(default_factory=dict)  # a company -> the official name of the fuel it mainly sells
 
     def __post_init__(self) -> None:

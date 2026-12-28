@@ -36,6 +36,7 @@ from keyring.errors import KeyringError
 from openbb_vahan import notify
 from openbb_vahan.archive import ArchiveError, save_raw, table_name, write_once
 from openbb_vahan.client import IST
+from openbb_vahan.drafts import as_record
 from openbb_vahan.exports import export
 from openbb_vahan.feed import Count, Feed, Keep, Reading, SourceRefused, Table
 from openbb_vahan.feeds import FEEDS
@@ -224,6 +225,10 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
             said["source_url"] = reading.address
         if reading.needs_review:
             said["needs_review"] = reading.needs_review
+        if reading.drafts:
+            said["drafts"] = [as_record(draft) for draft in reading.drafts]
+        if reading.decision:
+            said["decision"] = reading.decision
     except Exception as e:  # one table's surprise must not cost us the others
         if disk_problems:
             raise  # trying again won't help

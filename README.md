@@ -130,7 +130,7 @@ The first read of a table takes about 10 seconds. A warning about `numpy` and `p
 
 ## Run the daily collector
 
-It collects every feed in `feeds.py`: Vahan, [companies' own results](#companies-own-results), and [PPAC's oil and gas figures](#oil-and-gas-figures-from-ppac). Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
+It collects every feed in `feeds.py`: Vahan, [companies' own results](#companies-own-results), [government statements](#promises-and-government-statements), and [PPAC's oil and gas figures](#oil-and-gas-figures-from-ppac). Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
 
 ```powershell
 .venv\Scripts\python.exe -m openbb_vahan.collector --data-dir D:\asofdata-archive
@@ -209,6 +209,28 @@ Its JSON files are in `exports/companies`. In `ppac.xlsx`:
 - **Company results** has the figures, and whether the quarters add up to the year.
 - **PPAC against company** has PPAC's crude processed, added up from its refineries, next to the company's own figure for the same months.
 - **Company beside fuel use** has a company's revenue and profit next to PPAC's fuel use for its product in the same months. That figure is for **All India**. It is not the company's own sales, and PPAC does not name these companies.
+
+### Promises and government statements
+
+Two sheets of `ppac.xlsx` hold sentences instead of numbers. The collector copies each one exactly and drafts a row. **A row counts only once a person has approved it.**
+
+- **Government statements** come from the petroleum ministry's press releases at the [Press Information Bureau](https://www.pib.gov.in) (PIB): sentences about fuel losses, compensation, prices or capacity that have a number or name a company. Many releases are ministers' written replies in Parliament, and the row says so. PIB allows free reproduction if it is acknowledged. Parliament's own site does not allow it without permission, so we do not collect from it.
+- **Promises** are sentences that commit to something by a date, from Chennai Petroleum's annual reports, and from press releases that name a company.
+- **Companies** are only those the sentence names. "Public sector oil marketing companies" stays as it is, until a person says which ones it means.
+- **Status** is `not due yet` until the due date has passed. After that it is blank, until a person says `met`, `below target` or `date moved`, what happened, and which document shows it.
+- The first run takes this month's and last month's releases. `--feed government --history` adds those since April 2023. A run stops after 10 minutes, so repeat it until it has them all.
+
+To approve rows:
+
+```powershell
+.venv\Scripts\python.exe -m openbb_vahan.approve --data-dir D:\asofdata-archive
+```
+
+1. It makes `review\to-approve.xlsx` in the data folder, with every row that waits.
+2. Write `approve` or `reject` under **Decision**. You can correct **Companies**, separated by `;`. Rows without a decision stay for another day.
+3. Save and close the file, and run the command again. It archives your decisions, updates the sheets, and leaves what is not clear in the file, with the reason. A later decision about a row replaces an earlier one, and both are kept.
+
+An approved promise comes back to the file when it is due. The JSON files are `exports/government/government_statements`, `exports/government/promises` and `exports/companies/promises`. Rejected rows are only there.
 
 ### The copy on Hugging Face
 

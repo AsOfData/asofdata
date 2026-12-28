@@ -15,16 +15,19 @@ from typing import NamedTuple
 from urllib.parse import urljoin, urlsplit
 from zlib import crc32
 
+import pypdfium2  # type: ignore[import-untyped]
 import requests
 
 from openbb_vahan.client import IST
 from openbb_vahan.company_results import KINDS, describe, read_results, reader
 from openbb_vahan.feed import Feed, Keep, Measure, Reading, SourceRefused, Table
 from openbb_vahan.polite import ask
+from openbb_vahan.quotes import promises
 
 PAUSE_SECONDS = 5  # before every question
 YEARS_OF_REPORTS = 2  # annual reports in a normal run; the rest come with --history
-LIST, REPORT, SLIDES = " list of filings", " annual report", " presentation"
+# Annual reports were saved as "annual report" before promises were read from them. Another name reads them once more.
+LIST, REPORT, SLIDES = " list of filings", " yearly report", " presentation"
 LAST_MONTHS = {"mar": 1, "jun": 4, "sep": 7, "dec": 10}  # the month a quarter ends in, and the one it began in
 
 
@@ -221,6 +224,15 @@ def _tables(now: datetime) -> list[Table]:
     return [(name, number) for name, number in tables if not name.endswith(REPORT) or number // 10000 in recent]
 
 
+def _texts(content: bytes) -> list[str]:
+    """The words of each page. Annual reports have hundreds, so this uses the quicker of our two readers."""
+    try:
+        with pypdfium2.PdfDocument(content) as document:
+            return [page.get_textpage().get_text_range() for page in document]
+    except pypdfium2.PdfiumError as e:
+        raise CompanyError(f"the PDF cannot be read: {e}") from e
+
+
 def _fetch(name: str, number: int, keep: Keep) -> Reading:
     file = listed()[name, number]
     code = next(code for code in COMPANIES if name == code or name.startswith(f"{code} "))
@@ -234,6 +246,10 @@ def _fetch(name: str, number: int, keep: Keep) -> Reading:
         raise file.error
     if file.content is None and file.filing is None and not content.startswith(b"%PDF"):
         raise CompanyError("not a PDF")  # such as a page about maintenance; the next run asks again
+    if name.endswith(REPORT):
+        year = number // 10000
+        drafts = promises(_texts(content), f"Annual report {year}-{(year + 1) % 100:02}", after=date(year + 1, 3, 31), company=code)
+        return Reading([], address=file.address, drafts=drafts)
     if file.filing is None:
         return Reading([], address=file.address)
     reading = read_results(code, file.filing.quarter, content, kinds=file.filing.kinds, refiner=COMPANIES[code].refiner)

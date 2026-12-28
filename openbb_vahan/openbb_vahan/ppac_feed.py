@@ -14,6 +14,7 @@ from urllib.parse import quote
 from openbb_vahan.client import IST
 from openbb_vahan.company_feed import FILINGS
 from openbb_vahan.feed import Feed, Item, Keep, Measure, Reading, Table
+from openbb_vahan.government_feed import GOVERNMENT
 from openbb_vahan.polite import ask
 from openbb_vahan.ppac_snapshots import PRINTED_TO, links, read_snapshot
 from openbb_vahan.ppac_snapshots import describe as describe_old
@@ -104,5 +105,5 @@ PPAC = Feed(
               **{name: file.measure for name, file in FILES.items()},
               SNAPSHOT: Measure("figures as they were in an old report", "see each row", url=REPORTS)},
     history=_everything, recover=_recover, printed_to=PRINTED_TO, shown=False, describe=_describe,
-    beside=FILINGS,
+    beside=FILINGS, quotes=(FILINGS, GOVERNMENT),
 )

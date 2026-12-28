@@ -26,6 +26,7 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
+from openbb_vahan import drafts
 from openbb_vahan.archive import ArchiveError, exports_folder, replace_file, table_name
 from openbb_vahan.client import IST
 from openbb_vahan.feed import Feed, Item
@@ -53,7 +54,7 @@ class Summary:
     changes: list[str] = field(default_factory=list)
 
 
-def _records(root: Path, source: str) -> list[Record]:
+def records_of(root: Path, source: str) -> list[Record]:
     """Every attempt of a feed, oldest first."""
     records = []
     for name, text in saved_records(root, source).items():
@@ -366,7 +367,6 @@ _SOURCE_HEAD = ["Table", "Financial year", "Report", "Date in file name (IST)", 
                 "Fingerprint of the original"]
 _RUN_HEAD = ["Started (IST)", "Ended (IST)", "Tables saved", "New values", "Changed values", "Recovered values", "Result",
              "Source link"]
-_LATER = ["Company", "First seen (IST)", "Source link"]  # until we collect them
 _RESULT_HEAD = ["Company", "Measure", "Item", "Financial year", "Period type", "Period", "Value", "Unit", "Quarters add up",
                 "Status", "Version", "First seen (IST)", "Known on (IST)", "Date known from", "Source link",
                 "Fingerprint of the original"]
@@ -377,7 +377,7 @@ _FUEL_HEAD = ["Company", "Item", "Period type", "Period", "Financial year", "Rev
               "PPAC product", "Fuel use is for", "Fuel use", "Fuel use unit", "First seen (IST)", "Company link", "PPAC link"]
 
 
-def _fill(sheet: Worksheet, head: list[str], rows: Iterable[Row]) -> None:
+def fill(sheet: Worksheet, head: list[str], rows: Iterable[Row]) -> None:
     widths = [len(name) for name in head]
     for column, name in enumerate(head, start=1):
         sheet.cell(1, column, name).font = Font(bold=True)
@@ -502,9 +502,10 @@ def _fuel_rows(official: list[Entry], filed: list[Entry], sells: dict[str, str])
     return rows
 
 
-def _workbook(feed: Feed, read: _Read, runs: list[_Run], beside: _Read) -> bytes:
+def _workbook(feed: Feed, read: _Read, runs: list[_Run], beside: _Read, quotes: list[tuple[Feed, _Read]]) -> bytes:
     entries = read.entries
     latest = _latest(entries)
+    drafted = [entry for _, quoted in quotes for entry in quoted.drafted]
     changes = sorted((e for e in entries if e["version"] > 1), key=lambda e: datetime.fromisoformat(e["known_at"]))
     monthly = [_value_row(e, "Month") for e in latest if e["period_type"] == "month"]
     sheets: dict[str, tuple[list[str], Iterable[Row]]] = {
@@ -512,18 +513,20 @@ def _workbook(feed: Feed, read: _Read, runs: list[_Run], beside: _Read) -> bytes
         "Changes": (_CHANGE_HEAD, map(_change_row, changes)),
         "PPAC monthly": ([name if name != "Period" else "Month" for name in _VALUE_HEAD], monthly),
         "Company results": (_RESULT_HEAD, _result_rows(beside.entries)),
-        "Promises": (_LATER, []),
-        "Government statements": (_LATER, []),
+        "Promises": (drafts.PROMISE_HEAD, drafts.rows(drafted, "promise")),
+        "Government statements": (drafts.STATEMENT_HEAD, drafts.rows(drafted, "statement")),
         "PPAC against company": (_BESIDE_HEAD, _beside_rows(entries, beside.entries)),
         "Company beside fuel use": (_FUEL_HEAD, _fuel_rows(entries, beside.entries, feed.beside.sells if feed.beside else {})),
         "Sources": (_SOURCE_HEAD, [*_source_rows(feed, read.records),
-                                   *(_source_rows(feed.beside, beside.records) if feed.beside else [])]),
+                                   *(_source_rows(feed.beside, beside.records) if feed.beside else []),
+                                   *(row for other, quoted in quotes if other != feed.beside
+                                     for row in _source_rows(other, [r for r in quoted.records if "drafts" in r]))]),
         "Run log": (_RUN_HEAD, [_run_row(feed, run) for run in runs]),
     }
     book = openpyxl.Workbook()
     book.remove(book.worksheets[0])
     for title, (head, rows) in sheets.items():
-        _fill(book.create_sheet(title), head, rows)
+        fill(book.create_sheet(title), head, rows)
     out = io.BytesIO()
     book.save(out)
     return out.getvalue()
@@ -542,19 +545,22 @@ class _Read:
     entries: list[Entry] = field(default_factory=list)
     ours: list[Entry] = field(default_factory=list)  # judged only by what was today's when we saw it
     recovered: Counter[str] = field(default_factory=Counter)
+    drafted: list[Entry] = field(default_factory=list)
 
 
 def _read(root: Path, feed: Feed) -> _Read:
     if feed.describe is None:
         raise ValueError(f"{feed.name} does not say what its rows are")
-    records = _records(root, feed.id)
+    records = records_of(root, feed.id)
     versions, ours = _Versions(feed), _Versions(feed)
     for record in _in_order_known(list(_with_new_files(records))):
         rows = _rows(root, record)
         versions.add(record, rows, feed.describe)
         if not _is_recovered(record):
             ours.add(record, rows, feed.describe)
-    return _Read(records, versions.entries(), ours.entries(), versions.recovered)
+    decisions = drafts.decisions_in(records if feed.id == drafts.DECIDED_IN else records_of(root, drafts.DECIDED_IN))
+    day = max((record["known_at"].astimezone(IST).date() for record in records), default=date.min)
+    return _Read(records, versions.entries(), ours.entries(), versions.recovered, drafts.entries(records, decisions, day))
 
 
 def export(root: Path, feed: Feed) -> Summary:
@@ -567,8 +573,14 @@ def export(root: Path, feed: Feed) -> Summary:
     files: dict[str, list[Entry]] = defaultdict(list)
     for entry in read.entries:
         files[f"{entry['dataset']}/{entry['financial_year']}.json"].append(entry)
+    for entry in read.drafted:
+        files[drafts.file_of(entry)].append(entry)
     folder = root / exports_folder(feed.id)
-    workbook = _workbook(feed, read, runs, _read(root, feed.beside) if feed.beside else _Read()) if feed.workbook else None
+    workbook = None
+    if feed.workbook:
+        beside = _read(root, feed.beside) if feed.beside else _Read()
+        quotes = [(other, beside if other == feed.beside else _read(root, other)) for other in feed.quotes]
+        workbook = _workbook(feed, read, runs, beside, quotes)
     for name, held in files.items():
         content = (json.dumps(held, indent=1, ensure_ascii=False) + "\n").encode()
         if not (folder / name).is_file() or (folder / name).read_bytes() != content:

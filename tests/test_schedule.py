@@ -70,13 +70,14 @@ def restores(monkeypatch):
     return calls
 
 
-def save(root, when, tables=None, error=None):
+def save(root, when, tables=None, error=None, feed="vahan"):
     """Leave the records a collector run leaves."""
     folder = root / "captures" / f"{when:%Y-%m-%d}"
     folder.mkdir(parents=True, exist_ok=True)
     for dimension, year in tables or daily_tables(when):
-        record = {"dimension": dimension, "year": year, "known_at": when.isoformat(), "error": error}
-        name = f"vahan-{when:%Y%m%dT%H%M%S%f}-{dimension}-{year}-ALL-try1.json"
+        record = {"dimension": dimension, "year": year, "known_at": when.isoformat(), "error": error,
+                  "sha256": None if error else "0" * 64}
+        name = f"{feed}-{when:%Y%m%dT%H%M%S%f}-{dimension}-{year}-ALL-try1.json"
         (folder / name).write_text(json.dumps(record), encoding="utf-8")
 
 
@@ -237,6 +238,33 @@ def test_one_feeds_tables_do_not_count_for_another(tmp_path, collections, monkey
     save(tmp_path, EIGHT)
     run(tmp_path)
     assert "flights" in collections[0]
+
+
+@pytest.fixture
+def filings(monkeypatch):
+    """A feed that saves each file once, beside Vahan. It has two old filings and the list it saves every day."""
+    monkeypatch.setitem(FEEDS, "flights", replace(
+        FLIGHTS, once=True, tables=lambda now: [("list", int(f"{now:%Y%m%d}")), ("filing", 1), ("filing", 2)]))
+
+
+def test_a_file_saved_on_an_earlier_day_is_not_waited_for_again(tmp_path, collections, clock, filings):
+    save(tmp_path, EIGHT - timedelta(days=30), tables=[("filing", 1), ("filing", 2)], feed="flights")
+    save(tmp_path, EIGHT, tables=[("list", 20261224)], feed="flights")
+    save(tmp_path, EIGHT)
+    clock.now_is = EIGHT + timedelta(hours=1)
+    assert run(tmp_path) == 0
+    assert collections == []
+
+
+@pytest.mark.parametrize("missing", [("list", 20261224), ("filing", 2)])
+def test_a_file_not_saved_yet_is_still_collected(tmp_path, collections, clock, filings, missing):
+    tables = {("list", 20261224), ("filing", 1), ("filing", 2)} - {missing}
+    save(tmp_path, EIGHT, tables=sorted(tables), feed="flights")
+    save(tmp_path, EIGHT, tables=[missing], error="FilingError: no answer", feed="flights")
+    save(tmp_path, EIGHT)
+    clock.now_is = EIGHT + timedelta(hours=1)
+    run(tmp_path)
+    assert collections == [["--data-dir", str(tmp_path), "--feed", "flights", "--hf-dataset", DATASET]]
 
 
 def test_a_feed_whose_tables_cannot_be_listed_does_not_stop_the_others(tmp_path, collections, monkeypatch):

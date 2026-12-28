@@ -248,7 +248,7 @@ uv pip install --no-deps --reinstall-package openbb-vahan ./openbb_vahan
 .venv\Scripts\python.exe -m openbb_vahan.schedule install --data-dir D:\asofdata-archive --hf-dataset OWNER/NAME
 ```
 
-- **When:** every day at 8 pm IST. It looks again at 9, 10 and 11 pm, and collects only the feeds whose tables for that evening are not all saved yet. A run you started by hand after 8 pm counts.
+- **When:** every day at 8 pm IST. It looks again at 9, 10 and 11 pm, and collects only the feeds whose tables for that evening are not all saved yet. A company's filing is saved once, so one saved on an earlier day counts. A run you started by hand after 8 pm counts.
 - **If the PC was off or asleep at 8 pm:** it runs soon after the PC is next on. Those figures are saved with the time they were really collected.
 - **You must be signed in to Windows.** A locked screen is fine. The email password and Hugging Face login are readable only while you are signed in.
 - **No window opens.** What each run printed is in `logs` in the data folder, one file per month. Logs are not uploaded.

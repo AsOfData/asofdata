@@ -347,7 +347,7 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
     return 0 if emailed else 2
 
 
-def _not_saved(root: Path, feed: Feed, tables: list[Table]) -> list[Table]:
+def not_saved(root: Path, feed: Feed, tables: list[Table]) -> list[Table]:
     """The files that are not in the archive yet, with those that arrived but could not be read at the end."""
     records = [json.loads(text) for text in saved_records(root, feed.id).values()]
     saved = {(record["dimension"], record["year"]) for record in records if record["error"] is None}
@@ -365,13 +365,13 @@ def _run_feed(args: argparse.Namespace, feed: Feed) -> int:
     attempts = 1 if args.recover else None  # a large file that cannot be read will not read better at once
     try:
         if args.recover and feed.recover:
-            tables = _not_saved(args.data_dir, feed, feed.recover(started))
+            tables = not_saved(args.data_dir, feed, feed.recover(started))
         else:
             tables = feed.tables(started)
         if args.history and feed.history:
             tables += [table for table in feed.history(started) if table not in tables]
         if feed.once and not args.recover:
-            tables = _not_saved(args.data_dir, feed, tables)
+            tables = not_saved(args.data_dir, feed, tables)
         for table in tables:
             if time.monotonic() >= until:
                 shown = f"{limit / 60:g} minutes" if limit >= 60 else f"{limit:g} seconds"

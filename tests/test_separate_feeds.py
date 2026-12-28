@@ -4,13 +4,14 @@ import json
 from dataclasses import replace
 from datetime import date, datetime
 
+import openpyxl
 import pytest
 
 from archive_maker import FLIGHTS
 from openbb_vahan import collector, notify
 from openbb_vahan.client import IST
 from openbb_vahan.collector import main
-from openbb_vahan.feed import Count
+from openbb_vahan.feed import Count, Item
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError
 
@@ -150,3 +151,73 @@ def test_feed_ids_can_be_told_apart_in_file_names():
     for name, feed in FEEDS.items():
         assert name == feed.id
         assert name.isidentifier()
+
+
+# A feed whose Excel file shows another feed's figures
+
+
+@pytest.fixture
+def shown_by_boats(feeds):
+    """Flights has no Excel file of its own: boats.xlsx shows its figures. Flights is collected first."""
+
+    def describe(table, name):
+        return Item("sailed", name, "BIG")
+
+    def use(**changes):
+        flights = replace(FLIGHTS, id="flights", name="Flights", fetch=works, describe=describe, workbook=False)
+        feeds(boats={"describe": describe, "beside": flights})
+        boats = FEEDS.pop("boats")
+        FEEDS.update(flights=replace(flights, **changes), boats=boats)
+
+    use()
+    return use
+
+
+def results_shown(root):
+    book = openpyxl.load_workbook(root / "exports" / "boats" / "boats.xlsx")
+    return [row[0] for row in book["Company results"].iter_rows(min_row=2, values_only=True)]
+
+
+def test_an_excel_file_is_made_again_when_the_feed_it_shows_runs_later_alone(tmp_path, shown_by_boats):
+    """On 28 December the last filings came at 9 pm, after PPAC, and ppac.xlsx did not have them."""
+    assert main(["--data-dir", str(tmp_path), "--feed", "boats"]) == 0
+    assert results_shown(tmp_path) == []
+    assert main(["--data-dir", str(tmp_path), "--feed", "flights"]) == 0
+    assert results_shown(tmp_path) == ["BIG"]
+
+
+def test_that_excel_file_is_uploaded_too(tmp_path, shown_by_boats, uploads):
+    assert main(["--data-dir", str(tmp_path), "--hf-dataset", DATASET, "--feed", "flights"]) == 0
+    assert uploads == [(DATASET, "flights"), (DATASET, "boats")]
+
+
+def test_it_is_left_to_its_own_feed_if_that_runs_next(tmp_path, shown_by_boats, uploads):
+    assert main(["--data-dir", str(tmp_path), "--hf-dataset", DATASET]) == 0
+    assert uploads == [(DATASET, "flights"), (DATASET, "boats")]
+    assert results_shown(tmp_path) == ["BIG"]
+
+
+def test_a_failed_upload_of_that_excel_file_is_reported(tmp_path, shown_by_boats, monkeypatch, outbox):
+    def refuse_boats(root, dataset, source):
+        if source == "boats":
+            raise UploadError("offline")
+        return "sent"
+
+    monkeypatch.setattr(collector, "upload", refuse_boats)
+    assert main(["--data-dir", str(tmp_path), "--hf-dataset", DATASET, "--feed", "flights"]) == 3
+    assert "UPLOAD FAILED" in outbox[0]["Subject"]
+
+
+def test_that_excel_file_failing_keeps_and_uploads_the_feeds_own_files(tmp_path, shown_by_boats, monkeypatch, outbox, uploads):
+    really = collector.export
+
+    def breaks_for_boats(root, feed):
+        if feed.id == "boats":
+            raise PermissionError("boats.xlsx is open in Excel")
+        return really(root, feed)
+
+    monkeypatch.setattr(collector, "export", breaks_for_boats)
+    assert main(["--data-dir", str(tmp_path), "--hf-dataset", DATASET, "--feed", "flights"]) == 5
+    assert list(tmp_path.glob("exports/flights/sailed/*.json"))
+    assert (DATASET, "flights") in uploads
+    assert "boats.xlsx is open in Excel" in outbox[0].get_content()

@@ -168,7 +168,7 @@ After each run it makes these in `exports/ppac` in the data folder, and uploads 
 | `<dataset>/<financial year>.json` | One entry for each version of each value, with the day we first saw it, the change, its link and the fingerprint of its original |
 | `ppac.xlsx` | The same values as sheets, with the changes, the sources and a run log |
 
-They are made from the archive each time, so never edit them by hand. A value PPAC takes back becomes a new version with an empty value. Company totals are marked `is_total`: add up the refinery rows instead, because what PPAC puts in a total changes. Its HPCL total included the HMEL joint venture until 2025-26.
+They are made from the archive each time, so never edit them by hand. If company filings arrive in a later run than PPAC's tables, that run makes and uploads `ppac.xlsx` again too. A value PPAC takes back becomes a new version with an empty value. Company totals are marked `is_total`: add up the refinery rows instead, because what PPAC puts in a total changes. Its HPCL total included the HMEL joint venture until 2025-26.
 
 #### Old figures from PPAC's Snapshot reports
 

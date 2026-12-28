@@ -16,6 +16,7 @@ import keyring
 ADDRESS = "asofdata@gmail.com"  # sends the report, and receives it
 KEYRING_SERVICE = "asofdata-collector"
 TIMEOUT_SECONDS = 30
+SHOWN = 20  # changes listed in one email
 
 
 class EmailNotSet(RuntimeError):
@@ -25,11 +26,13 @@ class EmailNotSet(RuntimeError):
 def build_report(feed: str, started: datetime, finished: datetime, tables: list[tuple[str, int]],
                  results: list[dict[str, Any]], stopped: str | None = None,
                  upload: str = "not set up", upload_error: str | None = None,
-                 stored: Sequence[str] = ()) -> EmailMessage:
+                 stored: Sequence[str] = (), values: str | None = None, changes: Sequence[str] = (),
+                 values_error: str | None = None) -> EmailMessage:
     """Describe a run of one feed. `results` has one record per table tried, in the order of `tables`.
 
     stopped: why the run ended early, if it did. The next table in line is where it stopped.
     upload, upload_error: how the copy to Hugging Face went, or why it failed.
+    values, changes, values_error: what is new in the JSON and Excel files, or why they could not be made.
     stored: the places that hold the data, each confirmed by this run.
     """
     saved = sum(r["error"] is None for r in results)
@@ -42,7 +45,13 @@ def build_report(feed: str, started: datetime, finished: datetime, tables: list[
             failures.append(f"- {reasons[0]}")
 
     end_format = "%H:%M:%S" if started.date() == finished.date() else "%Y-%m-%d %H:%M:%S"
-    status = "FAILED" if failures else "UPLOAD FAILED" if upload_error is not None else "OK"
+    status = ("FAILED" if failures else "UPLOAD FAILED" if upload_error is not None
+              else "JSON AND EXCEL FAILED" if values_error is not None else "OK")
+    if values_error is not None:
+        values = f"FAILED, the next run will try again: {values_error}"
+    shown = [f"- {change}" for change in changes[:SHOWN]]
+    if len(changes) > SHOWN:
+        shown.append(f"- and {len(changes) - SHOWN} more, in the Changes sheet")
     if upload_error is not None:
         upload = f"FAILED, the next run will try again: {upload_error}"
     places = []
@@ -59,6 +68,7 @@ def build_report(feed: str, started: datetime, finished: datetime, tables: list[
         f"Collected: {started:%Y-%m-%d %H:%M:%S} to {finished.strftime(end_format)} IST",
         f"Tables saved: {saved} of {len(tables)}",
         *(["Failures:", *failures] if failures else ["Failures: none"]),
+        *([f"Values: {values}", *shown] if values is not None else []),
         *places,
         f"Upload: {upload}",
     ]) + "\n")

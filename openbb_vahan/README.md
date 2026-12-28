@@ -53,9 +53,10 @@ A read stops with a clear error, instead of returning partial data, if the page 
 | `raw/` | The exact Excel export, in a file named by its SHA-256. Saved before it is read, so a layout change does not lose the day |
 | `table/` | One Parquet file per saved table. Columns are listed below |
 | `captures/` | One JSON record per attempt, failures included |
+| `exports/` | JSON and Excel files of the feeds that have them, such as PPAC. Made from the rest after each run |
 | `index.parquet` | A copy of every record in one file, so the dashboard opens fast. Made from `captures/` |
 
-- Files are only added. The code never changes or replaces one, except `index.parquet`, which is replaced as it grows. It is safe to delete: the dashboard then reads the records one by one, and the next run makes it again.
+- Files are only added. The code never changes or replaces one, except the files in `exports/`, which are made from the others, and `index.parquet`, which is replaced as it grows. It is safe to delete: the dashboard then reads the records one by one, and the next run makes it again.
 - A failed table is tried three times, 30 seconds apart. The others still run, and the command exits with 1.
 - Every run ends with an email report. The [main README](../README.md#the-email-after-each-run) has the set-up.
 - Each Parquet file is a full copy of its table. To see the data as of a time, take the latest `snapshot_id` with `known_at` at or before that time, for each `dimension` and year. Do not pick the latest row per `entity`: that would bring back names Vahan has since removed.
@@ -74,7 +75,7 @@ Once a month is over, the next run puts all of a feed's tables from that month i
 With `--hf-dataset OWNER/NAME`, each run then copies `raw/`, `table/`, `captures/` and `joined/` to that dataset, with the same paths:
 
 - It stops unless Hugging Face says the dataset is private.
-- It only adds files, apart from replacing `index.parquet`. If a path there has different content, it stops and sends nothing.
+- It only adds files, apart from replacing `index.parquet` and the files in `exports/`. A JSON file there is not replaced if it has values this PC does not. If a path there has different content, it stops and sends nothing.
 - All new files go in one commit. The commit is refused if the dataset changed after we compared, so nothing can be overwritten.
 - Each feed is sent by itself, so a damaged file in one does not hold back another.
 - It looks only at days that are not finished: new ones, and any an earlier run could not send. So a run stays quick however much has been collected, and uploading does not need finished days to stay on the PC. A dashboard opened with `--data-dir` still needs them.

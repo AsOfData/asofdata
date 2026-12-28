@@ -30,6 +30,13 @@ SNAPSHOT = "vahan-20261213T162205123456-maker-2026-ALL-try1"
 
 
 @pytest.fixture(autouse=True)
+def only_vahan(monkeypatch):
+    """These tests run every feed, and Vahan is the one with a stand-in here."""
+    for name in set(FEEDS) - {"vahan"}:
+        monkeypatch.delitem(FEEDS, name)
+
+
+@pytest.fixture(autouse=True)
 def clock(monkeypatch):
     """Stop the clock. Tests can move it with clock.now_is."""
 

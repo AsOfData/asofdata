@@ -4,7 +4,8 @@ import hashlib
 
 import pytest
 
-from openbb_vahan.archive import ArchiveError, save_raw, write_once
+from openbb_vahan import archive
+from openbb_vahan.archive import ArchiveError, replace_file, save_raw, write_once
 
 
 def files(root):
@@ -51,3 +52,24 @@ def test_a_damaged_raw_file_is_reported_not_trusted(tmp_path):
     (tmp_path / "raw" / digest[:2] / digest).write_bytes(b"bad")
     with pytest.raises(ArchiveError, match="does not match its name"):
         save_raw(tmp_path, b"good")
+
+
+def test_a_file_made_from_the_archive_is_replaced_whole(tmp_path):
+    path = tmp_path / "exports" / "ppac" / "ppac.xlsx"
+    replace_file(path, b"first")
+    replace_file(path, b"second")
+    assert path.read_bytes() == b"second"
+    assert [p.name for p in path.parent.iterdir()] == ["ppac.xlsx"]
+
+
+def test_a_replacement_that_fails_keeps_the_old_file(tmp_path, monkeypatch):
+    path = tmp_path / "ppac.xlsx"
+    replace_file(path, b"first")
+
+    def locked(old, new):
+        raise PermissionError("open in Excel")
+
+    monkeypatch.setattr(archive.os, "replace", locked)
+    with pytest.raises(PermissionError):
+        replace_file(path, b"second")
+    assert [(p.name, p.read_bytes()) for p in tmp_path.iterdir()] == [("ppac.xlsx", b"first")]

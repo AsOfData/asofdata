@@ -36,6 +36,13 @@ def clock(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def only_vahan(monkeypatch):
+    """The schedule treats every feed alike, so one is enough. Tests about several add their own."""
+    for name in set(FEEDS) - {"vahan"}:
+        monkeypatch.delitem(FEEDS, name)
+
+
+@pytest.fixture(autouse=True)
 def collections(monkeypatch):
     """Catch every start of the collector, so no test can run it."""
     calls = []

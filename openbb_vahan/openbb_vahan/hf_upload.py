@@ -1,6 +1,6 @@
 """Copy the archive to a private Hugging Face dataset, and check that it arrived intact.
 
-Files are only added, except the index, which is replaced as it grows. A run looks only at
+Files are only added, except the index and the JSON and Excel files, which are replaced as they grow. A run looks only at
 days that are not finished, so it stays as quick
 however much has been collected, and finished days are not needed on this PC. Every version of
 a dataset has its own id: if the id is still the one we last confirmed, nothing in it changed.
@@ -23,7 +23,7 @@ from huggingface_hub import CommitOperationAdd, HfApi
 from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError, RevisionNotFoundError
 from huggingface_hub.hf_api import RepoFile
 
-from openbb_vahan.archive import raw_name, table_name
+from openbb_vahan.archive import exports_folder, raw_name, table_name
 from openbb_vahan.record_index import INDEX, load, store
 
 FOLDERS = ("raw/", "table/", "captures/", "joined/")
@@ -179,6 +179,33 @@ def _joined_to_send(api: HfApi, root: Path, dataset: str, version: str, source: 
     return {name: _read(root, name) for name in names if name not in there}
 
 
+def _values(content: bytes) -> set[tuple[object, ...]]:
+    """What a JSON file says, and since when. Version numbers may change when older history is found."""
+    return {tuple(entry.get(name) for name in ("item", "unit", "period", "value", "first_seen_at"))
+            for entry in json.loads(content)}
+
+
+def _exports_to_send(api: HfApi, root: Path, dataset: str, version: str, source: str) -> dict[str, Fingerprint]:
+    """The JSON and Excel files that are new or have grown. They are made again after each run, so these replace theirs."""
+    names = [path.relative_to(root).as_posix() for path in sorted((root / exports_folder(source)).rglob("*"))
+             if path.suffix in (".json", ".xlsx")]
+    there = _look_up(api, dataset, version, names)
+    sending = {name: _read(root, name) for name in names}
+    sending = {name: file for name, file in sending.items() if name not in there or not _is_same(file, there[name])}
+    for name in sending:
+        if name in there and name.endswith(".json"):
+            with tempfile.TemporaryDirectory(prefix="asofdata-") as temp:
+                path = api.hf_hub_download(dataset, name, repo_type="dataset", revision=version, local_dir=temp)
+                theirs = Path(path).read_bytes()
+            try:
+                lost = _values(theirs) - _values((root / name).read_bytes())
+            except (ValueError, TypeError, AttributeError) as e:
+                raise UploadError(f"{name} on Hugging Face is damaged, so it was not replaced") from e
+            if lost:
+                raise UploadError(f"{name} on Hugging Face has values this PC does not, so it was not replaced")
+    return sending
+
+
 def _upload_once(api: HfApi, root: Path, dataset: str, source: str) -> str:
     info = api.dataset_info(dataset, timeout=TIMEOUT_SECONDS)
     if info.private is not True or info.sha is None:
@@ -208,6 +235,13 @@ def _upload_once(api: HfApi, root: Path, dataset: str, source: str) -> str:
     new += joined
     index = _index_to_send(api, root, dataset, info.sha)
     sending = new if index is None else [*new, INDEX]
+    refused = None
+    try:
+        made = _exports_to_send(api, root, dataset, info.sha, source)
+        files |= made
+        sending = [*sending, *made]
+    except UploadError as e:
+        refused = e  # the archive itself still goes up
     if index is not None:
         files[INDEX] = index
     if sending:
@@ -224,6 +258,8 @@ def _upload_once(api: HfApi, root: Path, dataset: str, source: str) -> str:
         if bad:
             raise UploadError(f"missing or different on Hugging Face after the upload: {_listed(bad)}")
     _save_note(root, Confirmed(dataset, version, done.days | days))
+    if refused:
+        raise refused
     earlier = ", earlier files unchanged" if done.commit is not None else ""
     return f"{len(new)} new files sent and checked{earlier}"
 

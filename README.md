@@ -130,7 +130,7 @@ The first read of a table takes about 10 seconds. A warning about `numpy` and `p
 
 ## Run the daily collector
 
-It collects every feed in `feeds.py`; for now that is Vahan. Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
+It collects every feed in `feeds.py`: Vahan, and [PPAC's oil and gas figures](#oil-and-gas-figures-from-ppac). Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
 
 ```powershell
 .venv\Scripts\python.exe -m openbb_vahan.collector --data-dir D:\asofdata-archive
@@ -148,6 +148,26 @@ Use a data folder outside this repo, on a disk that is backed up. What it saves 
 | 1 | A table could not be saved, or a feed crashed. If several things failed, this one is given |
 | 2 | Only an email failed |
 | 3 | Saved on this PC, but the upload failed |
+| 5 | Saved, but the JSON and Excel files could not be made |
+
+### Oil and gas figures from PPAC
+
+The `ppac` feed collects India's official oil and gas figures from the [Petroleum Planning & Analysis Cell](https://ppac.gov.in): crude processed by refinery, fuel used and produced, crude and gas produced, imports and exports, the crude price, LNG imports, gas use by sector, fuel outlets and refining capacity.
+
+- **When:** this financial year and the last every day. The older years PPAC offers are checked on Sundays.
+- **First run:** collect every year once with `--feed ppac --history` added to the command above.
+- **If a table changes shape**, that table stops and the email says why. That means a new or missing name, a cell that is not a number, or parts that no longer add up. The original is still saved, and the other tables go on.
+- **If PPAC refuses us**, the feed stops for that run and does not ask again until the next look.
+- **It is not on the dashboard yet.** Source: PPAC, which allows free reproduction if the source is prominently acknowledged.
+
+After each run it makes these in `exports/ppac` in the data folder, and uploads them:
+
+| File | What it holds |
+|---|---|
+| `<dataset>/<financial year>.json` | One entry for each version of each value, with the day we first saw it, the change, its link and the fingerprint of its original |
+| `ppac.xlsx` | The same values as sheets, with the changes, the sources and a run log |
+
+They are made from the archive each time, so never edit them by hand. A value PPAC takes back becomes a new version with an empty value. Company totals are marked `is_total`: add up the refinery rows instead, because what PPAC puts in a total changes. Its HPCL total included the HMEL joint venture until 2025-26.
 
 ### The copy on Hugging Face
 
@@ -268,7 +288,7 @@ Then add `--gold-dataset OWNER/NAME` to either command above.
 
 The collector and the page have nothing about Vahan in their code. To add another feed:
 
-1. Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. It can also set its own `time_limit`, `attempts` and `wait` in seconds; keep all the limits together under 100 minutes, because Windows stops the evening's task after two hours. The shared collector does the rest: time limit, retries, fingerprints, times, unfinished periods, records, upload and email.
+1. Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. If its tables differ in unit or frequency, describe each in `measures`. With `describe`, it also gets JSON and Excel files. With `shown=False`, it is collected but not on the dashboard, and needs no page file. It can also set its own `time_limit`, `attempts` and `wait` in seconds; keep all the limits together under 100 minutes, because Windows stops the evening's task after two hours. The shared collector does the rest: time limit, retries, fingerprints, times, unfinished periods, records, upload and email.
 2. Put its wording, unit and breakdowns in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`.
 3. Add it to `FEEDS` in `feeds.py`, and its companies to `sector_map.csv`.
 

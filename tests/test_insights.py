@@ -421,7 +421,7 @@ def test_a_feed_not_collected_yet_has_no_status(root):
 
 
 def test_every_feed_describes_itself_in_full():
-    for feed in FEEDS.values():
+    for feed in [feed for feed in FEEDS.values() if feed.shown]:
         wanted = {"name", "category", "source", "source_short", "cadence", "about", "unit", "measure", "done", "market",
                   "market_short", "market_about", "source_name", "caution", "festival", "breakdowns"}
         assert wanted <= set(feed.page), feed.id

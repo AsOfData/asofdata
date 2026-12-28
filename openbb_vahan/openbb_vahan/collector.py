@@ -81,9 +81,10 @@ def _period_end(frequency: str, start: date) -> date:
         raise ValueError(f"{start} does not start a period")
     if frequency == "A":  # a year can start in any month, as financial years do
         return start.replace(year=start.year + 1) - timedelta(days=1)
-    months = {"M": 1, "Q": 3}[frequency]
-    last_month = start.month + months - 1
-    return date(start.year, last_month, calendar.monthrange(start.year, last_month)[1])
+    months = {"M": 1, "Q": 3, "H": 6}[frequency]
+    years, month = divmod(start.month + months - 2, 12)
+    year = start.year + years
+    return date(year, month + 1, calendar.monthrange(year, month + 1)[1])
 
 
 def _is_exact(value: object, decimals: bool) -> bool:
@@ -215,7 +216,12 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
         if about := reading.recovered:
             said["recovered"] = {
                 "uploaded_at": about.uploaded_at.isoformat(), "report": f"{about.report:%Y-%m}",
-                "older_date_in_file_name": about.older_date.isoformat() if about.older_date else None}
+                "older_date_in_file_name": about.older_date.isoformat() if about.older_date else None,
+                "basis": about.basis}
+        if reading.from_scans:
+            said["from_scans"] = reading.from_scans
+        if reading.address:
+            said["source_url"] = reading.address
         if reading.needs_review:
             said["needs_review"] = reading.needs_review
     except Exception as e:  # one table's surprise must not cost us the others
@@ -342,7 +348,7 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
 
 
 def _not_saved(root: Path, feed: Feed, tables: list[Table]) -> list[Table]:
-    """The old reports that are not in the archive yet, with those that arrived but could not be read at the end."""
+    """The files that are not in the archive yet, with those that arrived but could not be read at the end."""
     records = [json.loads(text) for text in saved_records(root, feed.id).values()]
     saved = {(record["dimension"], record["year"]) for record in records if record["error"] is None}
     arrived = {(record["dimension"], record["year"]) for record in records if record["sha256"]}
@@ -364,6 +370,8 @@ def _run_feed(args: argparse.Namespace, feed: Feed) -> int:
             tables = feed.tables(started)
         if args.history and feed.history:
             tables += [table for table in feed.history(started) if table not in tables]
+        if feed.once and not args.recover:
+            tables = _not_saved(args.data_dir, feed, tables)
         for table in tables:
             if time.monotonic() >= until:
                 shown = f"{limit / 60:g} minutes" if limit >= 60 else f"{limit:g} seconds"

@@ -15,7 +15,7 @@ Keep = Callable[[bytes], None]
 Link = dict[str, str]  # one row of a company map: nse_symbol, listed_parent, relation, verified, note and dates
 Links = dict[str, list[Link]]  # name at the source -> the listed company behind it, one row for each stretch of time
 
-FREQUENCIES = {"D": "daily", "M": "monthly", "Q": "quarterly", "A": "yearly"}  # the codes FRED uses
+FREQUENCIES = {"D": "daily", "M": "monthly", "Q": "quarterly", "H": "half-yearly", "A": "yearly"}  # the codes FRED uses
 
 
 class SourceRefused(RuntimeError):
@@ -76,11 +76,12 @@ class Measure:
 
 @dataclass(frozen=True)
 class Recovered:
-    """Where an old report stands in time, by its file name. None of this is when we saw it."""
+    """Where a report stands in time, by its file name or its own date. None of this is when we saw it."""
 
     uploaded_at: datetime  # with a time zone; some files were put up again later than this report first came out
     report: date  # the first day of the month it is about
     older_date: date | None = None  # an earlier date that is also in the file name
+    basis: str = "file name"  # what says so
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,8 @@ class Reading:
     modified: date | None = None  # the source's own date for the file, which is not when we saw it
     status: str | None = None  # such as provisional
     recovered: Recovered | None = None  # for an old report
+    address: str | None = None  # of the file itself, if the table's page has many
+    from_scans: list[str] = field(default_factory=list)  # names of counts read from a picture, not from text
     needs_review: list[str] = field(default_factory=list)  # parts that a person must look at, and why
 
 
@@ -138,6 +141,9 @@ class Feed:
     # Units of numbers that a source prints with more digits in one report than in another, and the fewest it uses:
     # 0.1 is one decimal. Every number is kept as printed. A difference that comes only from fewer digits is marked.
     printed_to: dict[str, Decimal] = field(default_factory=dict)
+    once: bool = False  # whether its files never change, so that one we have saved is not asked for again
+    workbook: bool = True  # whether it has an Excel file of its own, besides the JSON
+    beside: Feed | None = None  # companies' own figures, which this feed's Excel file sets against its official ones
 
     def __post_init__(self) -> None:
         _check_frequency(self.frequency)

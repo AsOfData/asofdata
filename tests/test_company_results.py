@@ -1,0 +1,259 @@
+"""Reading a company's results filing, on made-up ones."""
+
+import sys
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+
+from openbb_vahan import company_results
+from openbb_vahan.client import IST
+from openbb_vahan.company_results import FilingError, describe, read_results
+from pdf_maker import pdf, picture, statement, words
+
+GROUPS = [("QUARTER ENDED", 3), ("SIX MONTHS ENDED", 2), ("YEAR ENDED", 1)]
+DATES = ["30.09.2026", "30.06.2026", "30.09.2025", "30.09.2026", "30.09.2025", "31.03.2026"]
+ROWS = {
+    "Revenue from Operations": ["2055.45", "9358.75", "33.62", "11414.20", "38716.98", "78610.66"],
+    "Other Income": ["53.77", "17.70", "-", "71.47", "44.72", "94.58"],
+    "Total Income (I+II)": ["2109.22", "9376.45", "33.62", "11485.67", "38761.70", "78705.24"],
+    "Profit / (Loss) before tax (V+VI)": ["300.00", "100.00", "(80.10)", "400.00", "900.00", "4121.62"],
+    "- Current Tax (including earlier years)": ["70.00", "30.00", "-", "100.00", "180.00", "1001.41"],
+    "- Deferred Tax": ["10.00", "5.00", "(23.48)", "15.00", "50.00", "58.36"],
+    "Profit / (Loss) for the period (VII - VIII)": ["220.00", "65.00", "(56.62)", "285.00", "670.00", "3061.85"],
+    "- Crude Throughput ( in MMT)": ["2.590", "2.848", "3.013", "5.438", "5.994", "11.710"],
+}
+LETTER = words("CS:01:100/26-27 22.10.2026", "Dear Sir, the Board met on 22.10.2026. Quarter ended 30.09.2026.")
+NOTES = words(
+    "5. Average Gross Refining Margin (GRM) for the period April-Sep 2026 is US$ 14.34 per bbl (April-Sep 2025: US$ 6.17",
+    "per barrel). GRM for the period Q2 2026-27 is US$20.41 per bbl (Q2 2025-26: US$ 9.04 per bbl) and includes inventory",
+    "gain US$ 3.82 per bbl (Q2 2025-26: US$ 1.38 per bbl).")
+QUARTER, HALF, YEAR = ("Q", date(2026, 7, 1)), ("H", date(2026, 4, 1)), ("A", date(2025, 4, 1))
+
+
+def page(kind, **changed):
+    rows = {**ROWS, **{label: numbers for label, numbers in ROWS.items() if label in changed}, **changed}
+    return statement(f"STATEMENT OF AUDITED {kind} FINANCIAL RESULTS FOR THE QUARTER ENDED SEPTEMBER 30, 2026",
+                     GROUPS, DATES, rows)
+
+
+def read(*pages, quarter=date(2026, 7, 1)):
+    reading = read_results("CPCL", quarter, pdf(pages))
+    return {(c.name, c.frequency, c.period_start): (c.value, c.unit) for c in reading.counts}, reading
+
+
+def filing():
+    group = {k: v for k, v in ROWS.items() if "Crude" not in k}
+    return [LETTER, page("STANDALONE"), NOTES,
+            statement("STATEMENT OF AUDITED CONSOLIDATED FINANCIAL RESULTS", GROUPS, DATES, group)]
+
+
+def test_it_reads_each_figure_for_the_quarter_the_half_year_and_the_year():
+    numbers, reading = read(*filing())
+    assert reading.needs_review == []
+    crore = "crore rupees"
+    assert numbers["revenue: CPCL, company only", *QUARTER] == (Decimal("2055.45"), crore)
+    assert numbers["revenue: CPCL, company only", *HALF] == (Decimal("11414.2"), crore)
+    assert numbers["revenue: CPCL, group", *YEAR] == (Decimal("78610.66"), crore)
+    assert numbers["net_profit: CPCL, company only", "Q", date(2025, 7, 1)] == (Decimal("-56.62"), crore)
+    assert numbers["crude_processed: CPCL", *QUARTER] == (Decimal("2.59"), "million tonnes")
+    assert numbers["crude_processed: CPCL", "Q", date(2026, 4, 1)] == (Decimal("2.848"), "million tonnes")
+
+
+def test_the_refining_margin_comes_from_the_notes():
+    numbers, _ = read(*filing())
+    margin = {key[1:]: value for key, (value, unit) in numbers.items()
+              if key[0] == "refining_margin: CPCL" and unit == "US dollars a barrel"}
+    assert margin == {HALF: Decimal("14.34"), ("H", date(2025, 4, 1)): Decimal("6.17"),
+                      QUARTER: Decimal("20.41"), ("Q", date(2025, 7, 1)): Decimal("9.04")}
+
+
+@pytest.mark.parametrize(("quarter", "sentence", "expected"), [
+    (date(2026, 4, 1), ("Average Gross Refining Margin (GRM) for the period April-June 2026 is US$ 8.78 per barrel "
+                       "(April-June 2025: US$ 3.22 per barrel)."),
+     {("Q", date(2026, 4, 1)): "8.78", ("Q", date(2025, 4, 1)): "3.22"}),
+    (date(2025, 1, 1), ("Average Gross Refining Margin for the period April \u2013 March 2025 is US$ 4.22 per bbl "
+                       "( April \u2013 March 2024: US$ 8.64 per bbl)"),
+     {("A", date(2024, 4, 1)): "4.22", ("A", date(2023, 4, 1)): "8.64"}),
+    (date(2022, 4, 1), ("Average Gross Refining Margin for the period April \u2013 Jun\u2019 2022 is USS 25.04 per bbl "
+                       "( April \u2013 June \u20192021: US$ 5.68 per bbl)."),
+     {("Q", date(2022, 4, 1)): "25.04", ("Q", date(2021, 4, 1)): "5.68"}),
+    # Nine months are not a period we keep.
+    (date(2023, 10, 1), ("Average Gross Refining Margin for the period April - Dec' 2023 is US$ 8.98 per bbl "
+                        "( April - Dec '2022: US$ 11.70 per bbl)"), {}),
+    # A note about another quarter, or one that compares two different periods, is not used.
+    (date(2026, 7, 1), ("Average Gross Refining Margin for the period April-June 2026 is US$ 8.78 per barrel "
+                       "(April-June 2025: US$ 3.22 per barrel)."), {}),
+    (date(2026, 4, 1), ("Average Gross Refining Margin for the period April-June 2026 is US$ 8.78 per barrel "
+                       "(April-June 2023: US$ 3.22 per barrel)."), {}),
+    # So is a part of a note.
+    (date(2026, 7, 1), ("Average Gross Refining Margin (GRM) for the period April-Sep 2026 is US$ 7.10 per bbl (April-Sep 2025: "
+                       "US$ 5.00 per bbl). GRM for the period Q1 2026-27 is US$ 6.20 per bbl (Q2 2025-26: US$ 4.00 per bbl)"),
+     {("H", date(2026, 4, 1)): "7.10", ("H", date(2025, 4, 1)): "5.00"}),
+])
+def test_the_ways_the_margin_is_worded(quarter, sentence, expected):
+    assert {period: str(value) for period, value in company_results.margins(sentence, quarter).items()} == expected
+
+
+def test_the_filing_stands_in_time_by_its_own_date():
+    _, reading = read(*filing())
+    assert reading.recovered.uploaded_at == datetime(2026, 10, 22, 23, 59, 59, tzinfo=IST)
+    assert reading.recovered.report == date(2026, 9, 1)
+    assert reading.from_scans == []
+    assert reading.recovered.basis == "filing date"
+    assert reading.modified == date(2026, 10, 22)
+
+
+@pytest.mark.parametrize("letter", [
+    ("CS:01:001 October 22nd, 2026", "In continuation to our letter no. CS:01:001 dated 09.10.2026, the results are enclosed.",
+     "The Board approved them today, 22.10.2026."),
+    ("In continuation to our letter no. CS:01:001 dated 09.10.2026, the results are enclosed.", "22 October 2026"),
+])
+def test_an_earlier_letter_that_the_filing_mentions_is_not_its_date(letter):
+    _, reading = read(words(*letter), *filing()[1:])
+    assert reading.modified == date(2026, 10, 22)
+
+
+def scan(drawing):
+    """The same page as a scanner makes it, with the words that a reader of pictures would see."""
+    return picture() + drawing
+
+
+@pytest.fixture
+def eyes(monkeypatch):
+    """Stands in for the reader of pictures. It sees the words we put under them. Returns how many pages it read."""
+    seen = []
+
+    def look(page):
+        seen.append(page.page_number)
+        return [company_results.Bit(w["x0"], w["x1"], (w["top"] + w["bottom"]) / 2, w["text"]) for w in page.extract_words()]
+
+    monkeypatch.setattr(company_results, "recognise", look)
+    return seen
+
+
+def test_a_scanned_table_is_read_and_marked(eyes):
+    pages = filing()
+    pages[1] = scan(pages[1])
+    numbers, reading = read(*pages)
+    assert numbers["revenue: CPCL, company only", *QUARTER][0] == Decimal("2055.45")
+    assert set(reading.from_scans) == {"revenue: CPCL, company only", "net_profit: CPCL, company only", "crude_processed: CPCL"}
+
+
+def test_a_page_that_lay_crooked_in_the_scanner_is_straightened(monkeypatch):
+    def crooked(page):
+        return [company_results.Bit(w["x0"], w["x1"], (w["top"] + w["bottom"]) / 2 - 0.05 * w["x0"], w["text"])
+                for w in page.extract_words()]
+
+    monkeypatch.setattr(company_results, "recognise", crooked)
+    numbers, reading = read(*map(scan, filing()))
+    assert reading.needs_review == []
+    assert numbers["net_profit: CPCL, group", *HALF][0] == 285
+
+
+def test_labels_with_misread_letters_are_still_known(eyes):
+    rows = dict(zip(["I Revenue fram Operations", "II Other Incame", "III Totai Income (1+II)", "VII Frafit / (Loss) before tax",
+                     "- Current Tax (including earfier", "- Defered Tax", "IX Proft / (Loss) for the period (VII - VIII)",
+                     "- Crude Throughput ( in MMT)"], ROWS.values(), strict=True))
+    rows = {"V Profit / (Loss) before exceptional items": ["1.00"] * 6, **rows}
+    pages = [scan(LETTER), scan(statement("STATEMENT OF AUDITED STANDALONE FINANCIAL RESULTS", GROUPS, DATES, rows))]
+    numbers, _ = read(*pages)
+    assert numbers["net_profit: CPCL, company only", *QUARTER][0] == 220
+
+
+@pytest.mark.parametrize("seen", ["(80.10]", "(80.10}", "|(80.10)", "(80.10)!"])
+def test_a_bracket_that_looks_like_another_is_a_bracket(eyes, seen):
+    label = "Profit / (Loss) before tax (V+VI)"
+    pages = [LETTER, scan(page("STANDALONE", **{label: [*ROWS[label][:2], seen, *ROWS[label][3:]]}))]
+    assert read(*pages)[0]["net_profit: CPCL, company only", "Q", date(2025, 7, 1)][0] == Decimal("-56.62")
+
+
+def test_text_that_a_scanner_added_is_not_trusted(monkeypatch):
+    """It has mistakes that nobody can see. We look at the picture ourselves."""
+    monkeypatch.setattr(company_results, "recognise", lambda page: [])
+    pages = [scan(page) for page in filing()]
+    assert read(*pages)[0] == {}
+
+
+def test_a_page_whose_letters_have_no_meaning_is_looked_at_as_a_picture(eyes, monkeypatch):
+    monkeypatch.setattr(company_results, "_has_text", lambda page: page.page_number != 2)
+    _, reading = read(*filing())
+    assert eyes == [2]
+    assert "revenue: CPCL, company only" in reading.from_scans
+
+
+def test_a_page_with_only_its_number_as_text_is_looked_at_as_a_picture(eyes):
+    """Some files draw every letter of a table as a shape."""
+    read(LETTER, words("5"), *filing()[1:])
+    assert eyes == [2]
+
+
+def test_the_third_quarters_margin_for_nine_months_is_not_missed():
+    """It is a period we do not keep, so nobody needs to look."""
+    dates = ["31.12.2026", "30.09.2026", "31.12.2025", "31.12.2026", "31.12.2025", "31.03.2026"]
+    groups = [("QUARTER ENDED", 3), ("NINE MONTHS ENDED", 2), ("YEAR ENDED", 1)]
+    numbers, reading = read(words("CS:01:100/26-27 22.01.2027"), *(statement(
+        f"STATEMENT OF UNAUDITED {kind} FINANCIAL RESULTS", groups, dates, ROWS) for kind in ("STANDALONE", "CONSOLIDATED")),
+        quarter=date(2026, 10, 1))
+    assert reading.needs_review == []
+    assert {kind for _, kind, _ in numbers} == {"Q", "A"}
+
+
+def test_no_more_pictures_are_read_than_needed(eyes):
+    read(*map(scan, filing()), scan(words("An annex")), scan(words("Another annex")))
+    assert eyes == [1, 2, 3, 4]
+
+
+def test_without_a_reader_of_pictures_a_scanned_filing_is_an_error(monkeypatch):
+    """So that it is tried again once there is one."""
+    monkeypatch.setitem(sys.modules, "rapidocr", None)
+    company_results.reader.cache_clear()
+    with pytest.raises(FilingError, match="openbb-vahan\\[scans\\]"):
+        read(scan(LETTER))
+
+
+def test_a_date_in_words_or_with_slashes_is_a_date(eyes):
+    for line in ("Dated: October 22, 2026", "Date: 22/10/2026", "held on 22nd October 2026."):
+        _, reading = read(*filing()[1:], scan(words(line)))
+        assert reading.modified == date(2026, 10, 22), line
+
+
+def test_a_filing_without_a_date_gives_no_numbers():
+    numbers, reading = read(*filing()[1:])
+    assert numbers == {}
+    assert "date" in reading.needs_review[0]
+
+
+@pytest.mark.parametrize(("label", "why"), [
+    ("Total Income (I+II)", "total income"), ("Profit / (Loss) for the period (VII - VIII)", "profit")])
+def test_a_table_whose_sums_do_not_hold_gives_no_numbers(label, why):
+    wrong = ["9.99", *ROWS[label][1:]]
+    pages = filing()
+    pages[1] = page("STANDALONE", **{label: wrong})
+    numbers, reading = read(*pages)
+    assert not any("company only" in name for name, *_ in numbers)
+    assert any(why in problem for problem in reading.needs_review)
+
+
+def test_a_number_that_was_split_is_joined_only_if_the_sums_hold():
+    pages = filing()
+    pages[1] = page("STANDALONE", **{"- Current Tax (including earlier years)": ["7 0.00", "3 0.00", "-", "100.00", "180.00", "1001.41"]})
+    numbers, _ = read(*pages)
+    assert numbers["net_profit: CPCL, company only", *QUARTER][0] == 220
+
+
+def test_a_filing_about_another_quarter_gives_no_numbers():
+    pages = [words("CS:01:100/26-27 22.09.2026"), *filing()[1:]]
+    numbers, reading = read(*pages, quarter=date(2026, 4, 1))
+    assert numbers == {}
+    assert any("another quarter" in problem for problem in reading.needs_review)
+
+
+def test_a_file_that_is_not_a_pdf_is_refused():
+    with pytest.raises(FilingError, match="not a PDF"):
+        read_results("CPCL", date(2026, 7, 1), b"<html>")
+
+
+def test_a_row_says_which_company_it_is():
+    item = describe("CPCL", "revenue: CPCL, group")
+    assert (item.dataset, item.name, item.company, item.is_total) == ("revenue", "CPCL, group", "CPCL", False)

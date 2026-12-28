@@ -27,6 +27,7 @@ from openbb_vahan.feed import Feed
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.gold import GoldResults
 from openbb_vahan.insights import Archive
+from openbb_vahan.oil import OilGas
 from openbb_vahan.vahan_feed import VAHAN
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -102,8 +103,37 @@ def _routes(feeds: dict[str, Feed], archives: dict[str, Archive], gold: GoldResu
     return api
 
 
+OIL = "/api/oil"
+
+
+def _oil_routes(oil: OilGas) -> APIRouter:
+    api = APIRouter(prefix=OIL)
+
+    @api.get("")
+    def overview() -> dict[str, Any]:
+        return oil.overview(datetime.now(IST))
+
+    @api.get("/figures")
+    def figures(dataset: str, unit: str) -> dict[str, Any]:
+        return oil.figures(dataset, unit)
+
+    @api.get("/changes")
+    def changes() -> dict[str, Any]:
+        return oil.changes()
+
+    @api.get("/companies")
+    def companies() -> dict[str, Any]:
+        return oil.companies()
+
+    return api
+
+
 def _answer_with(status: int) -> Callable[[Request, Exception], JSONResponse]:
     def handler(request: Request, error: Exception) -> JSONResponse:
+        if isinstance(error, ArchiveError) and request.url.path.startswith(OIL):
+            # The reason can name a file, and the oil and gas page must not.
+            print(f"Oil and gas: {error}", file=sys.stderr)
+            error = ArchiveError("the oil and gas figures could not be read; the dashboard's own window says why")
         return JSONResponse({"detail": str(error)}, status_code=status)
 
     return handler
@@ -134,6 +164,7 @@ def create_app(root: Path, feeds: dict[str, Feed] = FEEDS, cloud: CloudCopy | No
 
     app.state.archives = {key: Archive(root, feed, cloud) for key, feed in feeds.items()}
     app.include_router(_routes(feeds, app.state.archives, gold))
+    app.include_router(_oil_routes(OilGas(root, cloud)))
     app.mount("/", StaticFiles(directory=STATIC, html=True))
     return app
 

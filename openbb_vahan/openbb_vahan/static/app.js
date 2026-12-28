@@ -261,7 +261,7 @@ function drawTools(overview) {
   ].filter(Boolean))
 }
 
-const strategyTab = $('strategy') // a page of its own, so it opens even when the archive cannot be read
+const pageTabs = [...$('tabs').children] // pages of their own, so they open even when the archive cannot be read
 
 function drawFrame() {
   $('feed').textContent = `${feed.name} ▾`
@@ -270,7 +270,7 @@ function drawFrame() {
   const run = state.runs[state.at]
   $('help').hidden = state.view !== 'desk'
   $('help').setAttribute('aria-pressed', String(state.desk.help))
-  $('tabs').replaceChildren(...Object.entries(VIEWS).filter(([id]) => id !== 'mix' || Object.keys(feed.breakdowns).length).map(([id, label]) => h('button', { type: 'button', 'aria-current': id === state.view && 'page', onclick: () => go({ view: id }) }, label)), strategyTab)
+  $('tabs').replaceChildren(...Object.entries(VIEWS).filter(([id]) => id !== 'mix' || Object.keys(feed.breakdowns).length).map(([id, label]) => h('button', { type: 'button', 'aria-current': id === state.view && 'page', onclick: () => go({ view: id }) }, label)), ...pageTabs)
   $('when').textContent = `Known on ${time(run.as_of)}${isLatest() ? ' · latest' : ''}`
   $('from').textContent = shortDay(state.runs[0].as_of)
   $('to').textContent = shortDay(state.runs.at(-1).as_of)

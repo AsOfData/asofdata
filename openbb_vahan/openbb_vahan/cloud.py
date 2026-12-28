@@ -29,7 +29,7 @@ from huggingface_hub import HfApi
 from huggingface_hub.errors import EntryNotFoundError
 from huggingface_hub.hf_api import RepoFile, RepoFolder
 
-from openbb_vahan.archive import ArchiveError, write_once
+from openbb_vahan.archive import ArchiveError, exports_folder, replace_file, write_once
 from openbb_vahan.hf_upload import FOLDERS, _describe, _is_refused
 from openbb_vahan.record_index import INDEX, by_day, folder_id, load, parse, store
 
@@ -83,6 +83,7 @@ class CloudCopy:
         self.folder = folder
         self.lock = threading.RLock()
         self.records: dict[str, str] = {}  # those that came from the index; the others are files in the folder
+        self._exports: dict[str, tuple[str | None, list[str]]] = {}  # for each feed, the version we looked at and its files
         self._version: str | None = None
         self._looked_at: float | None = None
 
@@ -122,6 +123,28 @@ class CloudCopy:
         self._save(files, version)
         return version, [file.path for file in files]
 
+    @_asks_hugging_face
+    def exports(self, source: str) -> list[str]:
+        """Bring a feed's JSON files up to date, and name them. Unlike the archive's, these are replaced as they grow."""
+        self.refresh()
+        looked_at, names = self._exports.get(source, (None, []))
+        if looked_at is None or looked_at != self._version:
+            version = str(self._version)
+            try:
+                tree = list(HfApi(token=True).list_repo_tree(
+                    self.dataset, exports_folder(source), repo_type="dataset", revision=version, recursive=True))
+            except EntryNotFoundError:
+                tree = []  # nothing made yet
+            files = [item for item in tree if isinstance(item, RepoFile) and item.path.endswith(".json")]
+            self._save([file for file in files if not self._is_held(file)], version, replace_file)
+            names = [file.path for file in files]
+            self._exports[source] = version, names
+        return names
+
+    def _is_held(self, file: RepoFile) -> bool:
+        path = self._path(file.path)
+        return path.is_file() and _is_intact(path.read_bytes(), file)
+
     def _path(self, name: str) -> Path:
         if ".." in name.split("/") or re.search(r"^/|[\\:]", name):
             raise ArchiveError(f"{name} points outside the archive")
@@ -143,12 +166,13 @@ class CloudCopy:
                 self.dataset, name, repo_type="dataset", revision=version or self._version, local_dir=temp)
             return Path(path).read_bytes()
 
-    def _save(self, files: list[RepoFile], version: str | None = None) -> None:
+    def _save(self, files: list[RepoFile], version: str | None = None,
+              write: Callable[[Path, bytes], None] = write_once) -> None:
         def save(file: RepoFile) -> None:
             content = self._download(file.path, version)
             if not _is_intact(content, file):
                 raise ArchiveError(f"{file.path} did not arrive intact from Hugging Face")
-            write_once(self._path(file.path), content)
+            write(self._path(file.path), content)
 
         with ThreadPoolExecutor(AT_ONCE) as pool:
             list(pool.map(save, files))

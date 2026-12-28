@@ -13,6 +13,7 @@ dependencies = [
     "keyring",
     "openpyxl",
     "pdfplumber",
+    "pypdfium2",
     "pyarrow",
     "uvicorn",
     "xlrd",

@@ -11,6 +11,7 @@ from openbb_vahan.client import IST
 from openbb_vahan.company_feed import COMPANIES, CompanyError, annual_reports, results
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.ppac_feed import PPAC
+from pdf_maker import pdf, words
 
 FILES = "https://www.cpcl.co.in/wp-content/uploads"
 RESULTS = f"""<h2>Financial Performance</h2><a href="{FILES}/2026/12/ESG.pdf">ESG Rationale</a>
@@ -94,13 +95,13 @@ def test_a_day_looks_at_the_list_and_every_filing_oldest_first(site):
     tables = FEEDS["companies"].tables(TODAY)
     assert tables[0] == ("CPCL list of filings", 20261227)
     assert [number // 10000 for name, number in tables if name == "CPCL"] == [202601, 202604, 202607]
-    assert [number // 10000 for name, number in tables if name == "CPCL annual report"] == [2024, 2025]
+    assert [number // 10000 for name, number in tables if name == "CPCL yearly report"] == [2024, 2025]
     assert [number // 10000 for name, number in tables if name == "CPCL presentation"] == [202612]
 
 
 def test_the_history_has_every_annual_report(site):
     tables = FEEDS["companies"].history(TODAY)
-    assert [number // 10000 for name, number in tables if name == "CPCL annual report"] == [2008, 2024, 2025]
+    assert [number // 10000 for name, number in tables if name == "CPCL yearly report"] == [2008, 2024, 2025]
 
 
 def test_a_file_put_up_again_elsewhere_is_another_table(site):
@@ -122,15 +123,17 @@ def test_a_filing_is_read_for_its_quarter(site, monkeypatch):
     assert reading.address == f"{FILES}/2026/10/Q2.pdf"
 
 
-@pytest.mark.parametrize("name", ["CPCL list of filings", "CPCL annual report", "CPCL presentation"])
-def test_other_documents_are_saved_and_not_read(site, name):
+@pytest.mark.parametrize("name", ["CPCL list of filings", "CPCL yearly report", "CPCL presentation"])
+def test_other_documents_are_saved(site, name):
     table = next(t for t in FEEDS["companies"].tables(TODAY) if t[0] == name)
+    if name == "CPCL yearly report":
+        site.answers[company_feed.listed()[table].address] = pdf([words("Our year.")]).decode("latin-1")
     kept = []
     assert FEEDS["companies"].fetch(*table, kept.append).counts == []
     assert len(kept) == 1
 
 
-@pytest.mark.parametrize("name", ["CPCL annual report", "CPCL presentation"])
+@pytest.mark.parametrize("name", ["CPCL yearly report", "CPCL presentation"])
 def test_a_page_in_place_of_a_document_is_not_taken_for_it(site, name):
     """Else it would count as saved, and the document would never be asked for again."""
     table = next(t for t in FEEDS["companies"].tables(TODAY) if t[0] == name)
@@ -197,6 +200,23 @@ def test_each_companys_results_are_found_with_their_quarter(site, monkeypatch, n
     assert [address.rsplit("/", 1)[1] for address in site.asked[-len(expected):]] == [file for _, file, _ in expected]
 
 
+def test_a_yearly_report_gives_promises_for_a_person_to_approve(site):
+    table = next(t for t in FEEDS["companies"].tables(TODAY) if t[0] == "CPCL yearly report" and t[1] // 10000 == 2025)
+    page = words("Laying of a pipeline of 22 km is in progress.", "The anticipated completion will be end of May 2028.",
+                 "Another line was expected to be completed by December 2025.")
+    site.answers[company_feed.listed()[table].address] = pdf([words("Our year."), page]).decode("latin-1")
+    [draft] = FEEDS["companies"].fetch(*table, lambda content: None).drafts
+    assert (draft.kind, draft.companies, draft.document, draft.page, draft.due_by) == (
+        "promise", ["CPCL"], "Annual report 2025-26", 2, date(2028, 5, 31))
+
+
+def test_a_yearly_report_that_cannot_be_opened_is_an_error(site):
+    table = next(t for t in FEEDS["companies"].tables(TODAY) if t[0] == "CPCL yearly report")
+    site.answers[company_feed.listed()[table].address] = "%PDF-1.4 cut short"
+    with pytest.raises(CompanyError, match="cannot be read"):
+        FEEDS["companies"].fetch(*table, lambda content: None)
+
+
 def test_each_smaller_company_says_which_fuel_it_sells():
     assert FEEDS["companies"].sells == {
         "Veedol": "Lubricants & Greases", "Gandhar Oil": "Lubricants & Greases", "Panama Petrochem": "Lubricants & Greases",
@@ -215,7 +235,7 @@ def test_only_companies_whose_terms_we_read_are_asked():
 
 
 def test_it_runs_before_ppac_which_shows_its_figures_beside_its_own():
-    assert ORDER == ["vahan", "companies", "ppac"]
+    assert ORDER == ["vahan", "companies", "government", "ppac"]
     assert PPAC.beside is FEEDS["companies"]
     assert not FEEDS["companies"].shown
     assert FEEDS["companies"].once

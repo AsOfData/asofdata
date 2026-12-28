@@ -456,3 +456,32 @@ def test_headings_that_stand_on_different_lines():
     assert reading.needs_review == []
     assert numbers["net_profit: Oil Co, company only", *HALF][0] == "341.93"
     assert numbers["net_profit: Oil Co, company only", *YEAR][0] == "138.39"
+
+
+def test_two_headings_that_nearly_touch_are_two():
+    """CPCL's scans have them so close that the year was taken for a second half year."""
+    heading = [[(300, "Quarter Ended"), (440, "Six Months Ended"), (505, "Year Ended")], FULL_DATES[1]]
+    check_profit(FULL, heading=heading)
+
+
+def test_a_date_whose_lines_have_another_columns_between_them():
+    """The headings of Veedol's group results, where the reader of pictures saw them. One column had another's date."""
+    seen = {
+        226: "417 Quarter 456 461 ended 489 590 Quarter 629 635 ended 663 673 Half 693 698 year 719 724 ended 750 "
+             "758 Half 780 785 year 806 811 ended 837",
+        232: "504 Quarter 543 549 ended 577 589 September 640 645 30, 662 675 September 725 730 30, 747 761 September 812 "
+             "818 30, 835 864 Year 887 892 ended 921",
+        243: "417 September 467 472 30, 489 504 June 526 532 30, 548 553 2026 575 852 March 881 886 31, 903 909 2026 932",
+        249: "439 2026 469 612 2025 641 696 2026 727 783 2025 813"}
+    lines = [[company_results.Bit(float(left), float(right), float(height), word)
+              for left, word, right in zip(*[iter(text.split())] * 3, strict=True)] for height, text in seen.items()]
+    at, columns = company_results._columns(lines)
+    assert company_results._periods(lines, at, columns) == [
+        QUARTER, ("Q", date(2026, 4, 1)), ("Q", date(2025, 7, 1)), HALF, ("H", date(2025, 4, 1)), YEAR]
+
+
+def test_a_half_year_that_does_not_end_in_september_was_misread():
+    heading = [FULL_DATES[0], [*FULL_DATES[1][:5], (468, "31-03-2026"), (520, "31-03-2026")]]
+    numbers, reading = small(SIGNED, company_only(FULL, heading=heading), kinds=("standalone",))
+    assert numbers == {}
+    assert len(reading.needs_review) == 1

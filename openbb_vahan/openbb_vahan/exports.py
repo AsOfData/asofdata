@@ -174,6 +174,8 @@ class _Versions:
         now: set[Key] = set()
         years = set()
         for row in rows:
+            if row["frequency"] == "H" and row["period_start"].month != 4:
+                continue  # half years end in September; until 29 Dec 2026 some scans' headings were misread
             item = describe(record["dimension"], row["entity"])
             kind, period = _period(row["frequency"], row["period_start"])
             key = item.dataset, item.name, row["unit"], period

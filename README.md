@@ -183,17 +183,32 @@ PPAC replaces old figures on its site, but its [old monthly reports](https://ppa
 
 ### Companies' own results
 
-The `companies` feed saves what oil and gas companies file: the results of each quarter, annual reports and presentations. It takes revenue, net profit, crude oil processed and refining margin from the results, for each quarter, half year and year.
+The `companies` feed saves what oil and gas companies file on their own sites, and reads revenue and net profit from their results, for each quarter, half year and year. From Chennai Petroleum it also takes crude oil processed, refining margin, annual reports and presentations.
 
-- **Companies so far: Chennai Petroleum.** A company is added only after somebody has read its site's terms and they allow this. BPCL's and ONGC's forbid it. Reliance, GAIL and MRPL block automated visits. We do not use NSE.
+| Company | Product at PPAC | Results it can find |
+|---|---|---|
+| Chennai Petroleum (CPCL) | Crude oil processed | From April 2015 |
+| Veedol | Lubricants & Greases | The current financial year. Its `robots.txt` asks automated visitors to leave its older years alone |
+| Gandhar Oil | Lubricants & Greases | From July 2023 |
+| Panama Petrochem | Lubricants & Greases | From April 2015 |
+| Agarwal Industrial | Bitumen | From October 2025. Its older results are on Google Drive, which we leave alone |
+
+- **A company is added only after somebody has read what its site says about copying**, and found no rule against it. We do not use NSE.
 - **It needs one more install**, because many filings are scanned: `uv pip install --python .venv --require-hashes -r ci/scans.txt`. It reads the words in a picture on this PC, and sends nothing anywhere.
 - **A table counts only if its sums hold** in every column: revenue and other income make total income, and profit before tax less tax makes profit. Otherwise it gives no numbers, and the Sources sheet says why.
 - **Figures from a scanned page have the status `needs review`**, until a later filing has the same figure as real text.
 - **Company-only and group figures are separate.** Periods are named by their months, because companies' years differ.
-- **Each file is asked for once.** The list of filings is saved every day. Reading the scans of the first run takes over an hour. A run stops after 30 minutes like every feed, and the next one goes on from there; `--history` adds the older annual reports.
-- **`known_on_basis` is `from filing date`**: the date on the company's letter to the exchange. `first_seen_at` is when we downloaded it.
+- **Units are kept as printed**: crore, lakh or million rupees. A company that changes its unit has a row in each.
+- **Each file is asked for once.** The lists of filings are saved every day. Reading the scans of the first run takes over an hour. A run stops after 30 minutes like every feed, and the next one goes on from there; `--history` adds the older annual reports.
+- **A site that refuses us is left alone** for the rest of the run, and the other companies go on.
+- **`known_on_basis` is `from filing date`**: the date on the company's letter to the exchange, or the day the results were signed. `first_seen_at` is when we downloaded it.
+- **Sales volumes are not collected.**
 
-Its JSON files are in `exports/companies`. In `ppac.xlsx`, **Company results** has the figures, and whether the quarters add up to the year. **PPAC against company** has PPAC's crude processed, added up from its refineries, next to the company's own figure for the same months.
+Its JSON files are in `exports/companies`. In `ppac.xlsx`:
+
+- **Company results** has the figures, and whether the quarters add up to the year.
+- **PPAC against company** has PPAC's crude processed, added up from its refineries, next to the company's own figure for the same months.
+- **Company beside fuel use** has a company's revenue and profit next to PPAC's fuel use for its product in the same months. That figure is for **All India**. It is not the company's own sales, and PPAC does not name these companies.
 
 ### The copy on Hugging Face
 

@@ -9,7 +9,7 @@ import pytest
 from openbb_vahan import company_results
 from openbb_vahan.client import IST
 from openbb_vahan.company_results import FilingError, describe, read_results
-from pdf_maker import pdf, picture, statement, words
+from pdf_maker import grid, pdf, picture, statement, words
 
 GROUPS = [("QUARTER ENDED", 3), ("SIX MONTHS ENDED", 2), ("YEAR ENDED", 1)]
 DATES = ["30.09.2026", "30.06.2026", "30.09.2025", "30.09.2026", "30.09.2025", "31.03.2026"]
@@ -257,3 +257,202 @@ def test_a_file_that_is_not_a_pdf_is_refused():
 def test_a_row_says_which_company_it_is():
     item = describe("CPCL", "revenue: CPCL, group")
     assert (item.dataset, item.name, item.company, item.is_total) == ("revenue", "CPCL, group", "CPCL", False)
+
+
+# Other companies, whose tables look different
+
+LEFTS = [260, 312, 364, 416, 468, 520]
+SIGNED = words("Mumbai, November 13, 2026")
+FULL_DATES = [
+    [(300, "Quarter Ended"), (430, "Half Year Ended"), (516, "Year Ended")],
+    [(44, "Sr. PARTICULARS"), *zip(LEFTS, ["30-09-2026", "30-06-2026", "30-09-2025", "30-09-2026", "30-09-2025", "31-03-2026"],
+                                   strict=True)]]
+TOP = {
+    "1 Revenue from operations": ["1,729.92", "1,591.05", "815.47", "3,320.97", "1,560.91", "3,422.56"],
+    "2 Other Income": ["3.58", "3.42", "3.52", "7.00", "6.73", "21.44"],
+    "3 Total Income (1+2)": ["1,733.50", "1,594.47", "818.99", "3,327.97", "1,567.64", "3,444.00"],
+    "5 Profit / (Loss) before exceptional items": ["246.13", "236.36", "43.53", "482.48", "75.36", "180.93"],
+    "9 Profit/ (Loss) before tax (7-8)": ["224.84", "236.36", "43.53", "461.19", "75.36", "180.93"]}
+PROFIT = ["163.11", "178.82", "32.22", "341.93", "58.45", "138.39"]
+TAX = ["61.73", "57.54", "11.31", "119.26", "16.91", "42.54"]
+
+
+def small(*pages, **more):
+    reading = read_results("Oil Co", date(2026, 7, 1), pdf(pages), refiner=False, **more)
+    return {(c.name, c.frequency, c.period_start): (str(c.value), c.unit) for c in reading.counts}, reading
+
+
+def company_only(rows, heading=FULL_DATES, unit="(Rs. in Crore)", title="STANDALONE UNAUDITED FINANCIAL RESULTS"):
+    return grid([title], unit, heading, rows, LEFTS)
+
+
+def check_profit(rows, **more):
+    numbers, reading = small(SIGNED, company_only(rows, **more), kinds=("standalone",))
+    assert reading.needs_review == []
+    assert [numbers["net_profit: Oil Co, company only", *period][0] for period in (
+        QUARTER, ("Q", date(2026, 4, 1)), ("Q", date(2025, 7, 1)), HALF, ("H", date(2025, 4, 1)), YEAR)] == [
+        "163.11", "178.82", "32.22", "341.93", "58.45", "138.39"]
+    return numbers
+
+
+def test_a_table_with_a_row_for_the_total_tax():
+    check_profit({**TOP, "Current Tax": ["56.30"], "Short/ (Excess) provision": ["(0.02)"], "Total Tax Expense": TAX,
+                  "11 Profit/(Loss) for the period (9-10)": PROFIT})
+
+
+def test_a_table_with_one_row_for_tax():
+    check_profit({**TOP, "VI. Tax expense": TAX, "a) Current tax": [], "b) Deferred tax": [],
+                  "VII. Net Profit for the period (V-VI)": PROFIT})
+
+
+def test_a_table_that_also_has_the_tax_of_earlier_years():
+    check_profit({**TOP, "VIII Income Tax Expense:": [],
+                  "(1) Current Tax": ["60.00", "57.00", "11.00", "119.00", "16.00", "42.00"],
+                  "(2) Current Tax in relation to earlier years": ["2.00", "0.54", "", "", "", "1.00"],
+                  "(3) Deferred Tax": ["(0.27)", "", "0.31", "0.26", "0.91", "(0.46)"],
+                  "IX Profit for the Period (VII-VIII)": PROFIT})
+
+
+def test_dates_over_two_lines_and_a_heading_over_each_column():
+    ends = [("Quarter ended", "September 30,", "2026"), ("Quarter ended", "June 30,", "2026"),
+            ("Quarter ended", "September 30,", "2025"), ("Half year", "September 30,", "2026"),
+            ("Half year", "September 30,", "2025"), ("Year ended", "March 31,", "2026")]
+    heading = [[(x + 20 - 1.6 * len(end[i]), end[i]) for x, end in zip(LEFTS, ends, strict=True)] for i in range(3)]  # centered
+    check_profit({**TOP, "Total Tax Expense": TAX, "Profit for the Period": PROFIT}, heading=heading)
+
+
+def test_dates_with_the_day_first_over_two_lines():
+    days = ["30 Sept", "30 June", "30 Sept", "30 Sept", "30 Sept", "31 March"]
+    years = ["2026", "2026", "2025", "2026", "2025", "2026"]
+    heading = [FULL_DATES[0], [(44, "Sr. PARTICULARS"), *zip(LEFTS, days, strict=True)],
+               [(44, "No."), *zip(LEFTS, years, strict=True)]]
+    check_profit({**TOP, "Total tax expenses": TAX, "5 Profit/(loss) for the period/year (3-4)": PROFIT}, heading=heading)
+
+
+def test_headings_with_misread_letters_are_still_known(eyes):
+    heading = [[(300, "Quartor Ende"), (430, "Slx Months Ended"), (516, "Yoar Ended")], FULL_DATES[1]]
+    rows = {**TOP, "Total Tax Expense": TAX, "Net Proflt for the perlod": PROFIT}
+    numbers, _ = small(scan(SIGNED), scan(company_only(rows, heading=heading)))
+    assert numbers["net_profit: Oil Co, company only", *HALF][0] == "341.93"
+
+
+@pytest.mark.parametrize(("printed", "unit"), [
+    ("(Rs. in Lakhs)", "lakh rupees"), ("( in Lakha)", "lakh rupees"), ("Rs. in Lacs", "lakh rupees"),
+    ("(Rs. in crores)", "crore rupees"), ("(Rs. In Millions)", "million rupees")])
+def test_numbers_keep_the_unit_they_are_printed_in(printed, unit):
+    numbers = check_profit({**TOP, "Total Tax Expense": TAX, "Profit for the period": PROFIT}, unit=printed)
+    assert numbers["revenue: Oil Co, company only", *QUARTER] == ("1729.92", unit)
+
+
+def test_a_table_that_does_not_say_its_unit_gives_no_numbers():
+    numbers, reading = small(SIGNED, company_only({**TOP, "Total Tax Expense": TAX, "Profit for the period": PROFIT}, unit=""),
+                             kinds=("standalone",))
+    assert numbers == {}
+    assert "unit" in reading.needs_review[0]
+
+
+def test_a_day_that_does_not_end_its_month_was_misread():
+    heading = [FULL_DATES[0], [(x, text.replace("30-06", "20-06")) for x, text in FULL_DATES[1]]]
+    numbers, reading = small(SIGNED, company_only({**TOP, "Total Tax Expense": TAX, "Profit for the period": PROFIT},
+                                                  heading=heading), kinds=("standalone",))
+    assert numbers == {}
+    assert reading.needs_review != []
+
+
+def test_a_file_with_only_the_groups_results_is_complete():
+    page = company_only({**TOP, "Total Tax Expense": TAX, "Profit for the period": PROFIT},
+                        title="STATEMENT OF UNAUDITED CONSOLIDATED FINANCIAL RESULTS")
+    numbers, reading = small(SIGNED, page, kinds=("consolidated",))
+    assert reading.needs_review == []
+    assert {name for name, *_ in numbers} == {"revenue: Oil Co, group", "net_profit: Oil Co, group"}
+
+
+def test_an_auditors_letter_about_the_results_is_not_their_table():
+    letter = words("Review report on the standalone unaudited financial results", "Particulars of the revenue from operations")
+    numbers, reading = small(SIGNED, letter, company_only({**TOP, "Total Tax Expense": TAX, "Profit for the period": PROFIT}),
+                             kinds=("standalone",))
+    assert reading.needs_review == []
+    assert numbers["revenue: Oil Co, company only", *QUARTER][0] == "1729.92"
+
+
+def test_a_date_that_stands_a_line_lower_than_the_others_is_a_column_too():
+    low = FULL_DATES[1][1]
+    heading = [FULL_DATES[0], [FULL_DATES[1][0], *FULL_DATES[1][2:]], [(44, "No."), low]]
+    check_profit({**TOP, "Total Tax Expense": TAX, "Profit for the period": PROFIT}, heading=heading)
+
+
+def test_a_long_label_that_runs_into_the_first_column_is_not_a_number():
+    long = "1 Revenue from operations (including every other kind of operating revenue)"
+    rows = {long if "Revenue" in label else label: numbers for label, numbers in TOP.items()}
+    page = grid(["STANDALONE UNAUDITED FINANCIAL RESULTS"], "(Rs. in Crore)", FULL_DATES,
+                {**rows, "Total Tax Expense": TAX, "Profit for the period": PROFIT}, [x + 24 for x in LEFTS])
+    numbers, reading = small(SIGNED, page, kinds=("standalone",))
+    assert reading.needs_review == []
+    assert numbers["revenue: Oil Co, company only", *QUARTER][0] == "1729.92"
+
+
+def test_a_heading_about_tax_is_not_the_row_of_its_total():
+    check_profit({**TOP, "4 Tax Expense": [], "(a) Current tax": TAX, "(b) Deferred tax": ["0.00"], "Total tax expenses": TAX,
+                  "5 Profit/(loss) for the period/year (3-4)": PROFIT})
+
+
+def test_one_date_over_two_years_is_for_both():
+    ends = [(260, "31 March"), (312, "31 December"), (364, "31 March"), (442, "31 March")]
+    heading = [[(300, "Quarter Ended"), (440, "Year Ended")], [(44, "Sr. PARTICULARS"), *ends],
+               [(44, "No."), *zip(LEFTS[:5], ["2026", "2025", "2025", "2026", "2025"], strict=True)]]
+    rows = {label: numbers[:5] for label, numbers in {**TOP, "Total Tax Expense": TAX, "Profit for the period": PROFIT}.items()}
+    reading = read_results("Oil Co", date(2026, 1, 1), pdf([words("Mumbai, May 29, 2026"), company_only(rows, heading=heading)]),
+                           kinds=("standalone",), refiner=False)
+    assert reading.needs_review == []
+    assert {(c.frequency, c.period_start): str(c.value) for c in reading.counts if c.name.startswith("net_profit")} == {
+        ("Q", date(2026, 1, 1)): "163.11", ("Q", date(2025, 10, 1)): "178.82", ("Q", date(2025, 1, 1)): "32.22",
+        ("A", date(2025, 4, 1)): "341.93", ("A", date(2024, 4, 1)): "58.45"}
+
+
+def test_a_revenue_row_whose_label_cannot_be_read_is_known_by_its_place(eyes):
+    """It is the row over other income, and the sum proves it."""
+    rows = {"I. Rcve tons" if "Revenue" in label else label: numbers for label, numbers in TOP.items()}
+    rows |= {"Total Tax Expense": TAX, "Profit for the period": PROFIT}
+    numbers, reading = small(scan(SIGNED), scan(company_only(rows)), kinds=("standalone",))
+    assert reading.needs_review == []
+    assert numbers["revenue: Oil Co, company only", *QUARTER][0] == "1729.92"
+
+
+def test_a_row_over_other_income_that_does_not_add_up_is_not_revenue(eyes):
+    rows = {"I. Rcve tons" if "Revenue" in label else label: numbers for label, numbers in TOP.items()}
+    rows["I. Rcve tons"] = ["9.99", *rows["I. Rcve tons"][1:]]
+    rows |= {"Total Tax Expense": TAX, "Profit for the period": PROFIT}
+    assert small(scan(SIGNED), scan(company_only(rows)))[0] == {}
+
+
+FULL = {**TOP, "Total Tax Expense": TAX, "Profit for the period": PROFIT}
+
+
+@pytest.mark.parametrize("title", ["STATEMENT OF STANDALONE UNAUDITED RESULTS FOR THE QUARTER",
+                                   "PART I : AUDITED FINANCIAL RESULTS FOR THE QUARTER"])
+def test_a_title_in_other_words(title):
+    """The company's own link says whose results the file has."""
+    check_profit(FULL, title=title)
+
+
+def test_a_table_that_does_not_say_whose_it_is_counts_only_in_a_file_with_one():
+    numbers, reading = small(SIGNED, company_only(FULL, title="AUDITED FINANCIAL RESULTS FOR THE QUARTER"))
+    assert numbers == {}
+    assert len(reading.needs_review) == 2
+
+
+def test_a_unit_in_bold_letters_that_are_printed_four_times():
+    numbers = check_profit(FULL, unit="((((iiiinnnn LLLLaaaakkkkhhhhssss))))")
+    assert numbers["revenue: Oil Co, company only", *QUARTER][1] == "lakh rupees"
+
+
+def test_headings_that_stand_on_different_lines():
+    lefts = [260, 330, 400, 470]
+    heading = [[(400, "Half Year")], [(44, "PARTICULARS"), (290, "Quarter Ended"), (470, "Year Ended")], [(404, "Ended")],
+               [*zip(lefts, ["30-09-2026", "30-06-2026", "30-09-2026", "31-03-2026"], strict=True)]]
+    rows = {label: [numbers[i] for i in (0, 1, 3, 5)] for label, numbers in FULL.items()}
+    numbers, reading = small(SIGNED, grid(["STANDALONE UNAUDITED FINANCIAL RESULTS"], "(Rs. in Crore)", heading, rows, lefts),
+                             kinds=("standalone",))
+    assert reading.needs_review == []
+    assert numbers["net_profit: Oil Co, company only", *HALF][0] == "341.93"
+    assert numbers["net_profit: Oil Co, company only", *YEAR][0] == "138.39"

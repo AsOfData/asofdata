@@ -9,7 +9,6 @@ import requests
 from openbb_vahan import company_feed, company_results, polite
 from openbb_vahan.client import IST
 from openbb_vahan.company_feed import COMPANIES, CompanyError, annual_reports, results
-from openbb_vahan.feed import SourceRefused
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.ppac_feed import PPAC
 
@@ -23,6 +22,30 @@ REPORTS = f"""<a href="{FILES}/2026/08/IAR.pdf">View Integrated Annual Report 20
 <h3>ANNUAL REPORT<br /> <span>2024 &#8211; 2025</span></h3><a href="{FILES}/2025/08/2425.pdf"><span>Learn more</span></a>
 <h3>ANNUAL REPORT 2008 &#8211; 2009</h3><a href="{FILES}/Annual%20Reports/2008-2009.pdf"><span>Learn more</span></a>
 <h4>For the Investors</h4><a href="{FILES}/2026/12/ESG.pdf">ESG Rationale</a>"""
+VEEDOL = """<h2>Financial Results</h2><ul><li><a href="/sites/default/files/Q2.pdf" target="_blank">UNAUDITED FINANCIAL RESULTS -
+30th September, 2026</a></li><li><a href="/sites/default/files/Q1.pdf">UNAUDITED FINANCIAL RESULTS - 30th June, 2026</a></li></ul>
+<a href="/sites/default/files/Whistle.pdf">Whistle Blower Policy, October 2026</a>"""
+GANDHAR = """<div><span>Financial Results for the Quarter and Year ended March 31, 2026</span></div>
+<a href="https://gandharoil.com/wp-content/uploads/2026/05/a.pdf"><span>View PDF File</span></a>
+<div>Financia<span>L Results For The Quarter Ended December 2024</span></div>
+<a href="https://gandharoil.com/wp-content/uploads/2025/02/b.pdf"><span>View PDF File</span></a>
+<div>Gandhar Shippings F.Y. 2024-25 Audit Report</div>
+<a href="https://gandharoil.com/wp-content/uploads/2025/07/c.pdf"><span>View PDF File</span></a>"""
+PANAMA = """<button>Consolidated Report</button><ul>
+<li><div>Consolidated Un-Audited Financial Results for the Quarter/ Half Year Ended September 30, 2026</div>
+<a href="https://panamapetro.com/uploads/documents/1.pdf">View</a></li>
+<li><div>Disclosure of Related Party Transactions for the half year ended 31st March, 2020</div>
+<a href="https://panamapetro.com/uploads/documents/2.pdf">View</a></li></ul><button>Standalone Report</button><ul>
+<li><div>Standalone Un-Audited Financial Results for the Quarter December 31, 2025</div>
+<a href="https://panamapetro.com/uploads/documents/3.pdf">View</a></li></ul>
+<button>Newspaper Clippings</button><li><div>29 May 2026</div><a href="https://panamapetro.com/uploads/documents/4.pdf">View</a></li>"""
+AGARWAL = """<h5>2026-27</h5><h6>Q2</h6><ul><li><a href="https://aicltd.in/wp-content/uploads/2026/11/Outcome-of-Board-Meeting.pdf">Outcome
+of Board Meeting</a></li><li><a href="https://aicltd.in/wp-content/uploads/2026/11/Notice.pdf">Notice of Board Meeting</a></li></ul>
+<h5>2025-26</h5><h6>Q4</h6><a href="https://aicltd.in/wp-content/uploads/2026/05/Outcome-of-BM.pdf">Outcome of BM</a>
+<h6>Q1</h6><a href="https://drive.google.com/file/d/1/view">Outcome FS June2025</a>
+<a href="https://elsewhere.example/Outcome.pdf">Outcome of Board Meeting</a>
+<h5>Corporate Action</h5><a href="https://aicltd.in/wp-content/uploads/2026/03/Outcome_Other.pdf">Outcome of Board Meeting</a>"""
+PAGES = {"Veedol": VEEDOL, "Gandhar Oil": GANDHAR, "Panama Petrochem": PANAMA, "Agarwal Industrial": AGARWAL}
 ORDER = list(FEEDS)  # before other tests put their own in and out
 TODAY = datetime(2026, 12, 27, 20, tzinfo=IST)
 
@@ -36,13 +59,16 @@ def site(monkeypatch):
         def now(cls, tz=None):
             return TODAY
 
-    fake = SimpleNamespace(asked=[], waits=[], status=200, answers={
-        COMPANIES["CPCL"].results: RESULTS, COMPANIES["CPCL"].annual_reports: REPORTS})
+    fake = SimpleNamespace(asked=[], waits=[], status=200, refused=None, answers={
+        COMPANIES["CPCL"].results: RESULTS, COMPANIES["CPCL"].annual_reports: REPORTS,
+        **{COMPANIES[name].results: page for name, page in PAGES.items()}})
 
     def request(method, url, data=None, timeout=None, allow_redirects=True):
         fake.asked.append(url)
         reply = requests.Response()
         reply.status_code, reply._content = fake.status, fake.answers.get(url, "%PDF-1.4").encode()
+        if fake.refused and fake.refused in url:
+            reply.status_code = 403
         return reply
 
     monkeypatch.setattr(polite.requests, "request", request)
@@ -55,18 +81,13 @@ def site(monkeypatch):
 
 
 def test_each_results_file_is_found_with_its_quarter():
-    assert [(quarter, address.rsplit("/", 1)[1]) for quarter, address in results(RESULTS)] == [
+    assert [(quarter, address.rsplit("/", 1)[1]) for quarter, address, _ in results(RESULTS)] == [
         (date(2026, 4, 1), "Q1-Results.pdf"), (date(2026, 7, 1), "Q2.pdf"), (date(2026, 1, 1), "Q4.pdf")]
 
 
 def test_each_annual_report_is_found_with_its_year():
     assert [(year, address.rsplit("/", 1)[1]) for year, address in annual_reports(REPORTS)] == [
         (2025, "IAR.pdf"), (2024, "2425.pdf"), (2008, "2008-2009.pdf")]
-
-
-def test_a_page_without_results_has_changed():
-    with pytest.raises(CompanyError, match="no results"):
-        results("<html></html>")
 
 
 def test_a_day_looks_at_the_list_and_every_filing_oldest_first(site):
@@ -92,7 +113,7 @@ def test_a_file_put_up_again_elsewhere_is_another_table(site):
 
 def test_a_filing_is_read_for_its_quarter(site, monkeypatch):
     asked = []
-    monkeypatch.setattr(company_feed, "read_results", lambda *a: asked.append(a) or company_results.Reading([]))
+    monkeypatch.setattr(company_feed, "read_results", lambda *a, **more: asked.append(a) or company_results.Reading([]))
     table = next(t for t in FEEDS["companies"].tables(TODAY) if t[1] // 10000 == 202607)
     kept = []
     reading = FEEDS["companies"].fetch(*table, kept.append)
@@ -121,22 +142,76 @@ def test_a_page_in_place_of_a_document_is_not_taken_for_it(site, name):
 
 
 @pytest.mark.parametrize("status", [401, 403, 406, 429])
-def test_a_company_that_refuses_is_left_alone(site, status):
+def test_a_company_that_refuses_is_asked_once(site, status):
     site.status = status
-    with pytest.raises(SourceRefused, match=str(status)):
-        FEEDS["companies"].tables(TODAY)
-    assert len(site.asked) == 1
+    tables = FEEDS["companies"].tables(TODAY)
+    assert len(site.asked) == len(COMPANIES)
+    assert tables == [(f"{name} list of filings", 20261227) for name in COMPANIES]
+    with pytest.raises(CompanyError, match=f"refused us.*{status}"):
+        FEEDS["companies"].fetch(*tables[0], lambda content: None)
+
+
+def test_a_company_that_refuses_does_not_stop_the_others(site):
+    site.refused = "veedol"
+    tables = FEEDS["companies"].tables(TODAY)
+    assert {name for name, _ in tables if " " not in name.replace("Gandhar Oil", "G").replace("Panama Petrochem", "P")
+            .replace("Agarwal Industrial", "A")} == {"CPCL", "Gandhar Oil", "Panama Petrochem", "Agarwal Industrial"}
+    assert [name for name, _ in tables if name.startswith("Veedol")] == ["Veedol list of filings"]
+
+
+def test_after_a_refusal_no_other_file_of_that_company_is_asked_for(site):
+    tables = [table for table in FEEDS["companies"].tables(TODAY) if table[0] == "Veedol"]
+    site.refused = "veedol"
+    before = len(site.asked)
+    for table in tables * 2:
+        with pytest.raises(CompanyError, match="refused us"):
+            FEEDS["companies"].fetch(*table, lambda content: None)
+    assert len(site.asked) == before + 1
+
+
+def test_a_page_that_changed_is_kept_and_does_not_stop_the_others(site):
+    site.answers[COMPANIES["Veedol"].results] = "<html>New design</html>"
+    tables = FEEDS["companies"].tables(TODAY)
+    assert ("Veedol list of filings", 20261227) in tables
+    assert any(name == "Panama Petrochem" for name, _ in tables)
+    kept = []
+    with pytest.raises(CompanyError, match="no results"):
+        FEEDS["companies"].fetch("Veedol list of filings", 20261227, kept.append)
+    assert kept == [b"<html>New design</html>"]
+
+
+@pytest.mark.parametrize(("name", "expected"), [
+    ("Veedol", [(date(2026, 4, 1), "Q1.pdf", 2), (date(2026, 7, 1), "Q2.pdf", 2)]),
+    ("Gandhar Oil", [(date(2024, 10, 1), "b.pdf", 2), (date(2026, 1, 1), "a.pdf", 2)]),
+    ("Panama Petrochem", [(date(2025, 10, 1), "3.pdf", "standalone"), (date(2026, 7, 1), "1.pdf", "consolidated")]),
+    ("Agarwal Industrial", [(date(2026, 1, 1), "Outcome-of-BM.pdf", 2), (date(2026, 7, 1), "Outcome-of-Board-Meeting.pdf", 2)]),
+])
+def test_each_companys_results_are_found_with_their_quarter(site, monkeypatch, name, expected):
+    """Files on another site, such as Google Drive, are left alone."""
+    asked = []
+    monkeypatch.setattr(company_feed, "read_results", lambda company, quarter, content, kinds, refiner: asked.append(
+        (company, quarter, len(kinds) if len(kinds) > 1 else kinds[0], refiner)) or company_results.Reading([]))
+    for table in [table for table in FEEDS["companies"].tables(TODAY) if table[0] == name]:
+        FEEDS["companies"].fetch(*table, lambda content: None)
+    assert asked == [(name, quarter, kinds, False) for quarter, _, kinds in expected]
+    assert [address.rsplit("/", 1)[1] for address in site.asked[-len(expected):]] == [file for _, file, _ in expected]
+
+
+def test_each_smaller_company_says_which_fuel_it_sells():
+    assert FEEDS["companies"].sells == {
+        "Veedol": "Lubricants & Greases", "Gandhar Oil": "Lubricants & Greases", "Panama Petrochem": "Lubricants & Greases",
+        "Agarwal Industrial": "Bitumen"}
 
 
 def test_it_waits_before_every_question(site):
     FEEDS["companies"].tables(TODAY)
-    assert site.waits == [company_feed.PAUSE_SECONDS] * 2
+    assert site.waits == [company_feed.PAUSE_SECONDS] * (len(COMPANIES) + 1)
     assert company_feed.PAUSE_SECONDS >= 5
 
 
 def test_only_companies_whose_terms_we_read_are_asked():
-    assert set(COMPANIES) == {"CPCL"}
-    assert not any("nse" in address for company in COMPANIES.values() for address in company)
+    assert set(COMPANIES) == {"CPCL", *PAGES}
+    assert not any("nse" in str(company).lower() for company in COMPANIES.values())
 
 
 def test_it_runs_before_ppac_which_shows_its_figures_beside_its_own():

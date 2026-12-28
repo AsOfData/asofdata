@@ -373,6 +373,9 @@ _RESULT_HEAD = ["Company", "Measure", "Item", "Financial year", "Period type", "
 _BESIDE_HEAD = ["Company", "Measure", "Period type", "Period", "Financial year", "PPAC", "Company's own", "Difference", "Unit",
                 "Company's status", "First seen (IST)", "PPAC link", "Company link"]
 
+_FUEL_HEAD = ["Company", "Item", "Period type", "Period", "Financial year", "Revenue", "Net profit", "Unit", "Status",
+              "PPAC product", "Fuel use is for", "Fuel use", "Fuel use unit", "First seen (IST)", "Company link", "PPAC link"]
+
 
 def _fill(sheet: Worksheet, head: list[str], rows: Iterable[Row]) -> None:
     widths = [len(name) for name in head]
@@ -407,13 +410,13 @@ def _exactly(value: float) -> Decimal:
     return Decimal(str(value))
 
 
-def _quarters_add_up(year: Entry, held: dict[tuple[str, str, str], Entry]) -> str | None:
-    """Whether a year's four quarters make the year, for figures that can be added."""
+def _quarters_add_up(year: Entry, held: dict[tuple[str, str, str, str], Entry]) -> str | None:
+    """Whether a year's four quarters make the year, for figures that can be added and are in the same unit."""
     if year["period_type"] != "financial year" or year["dataset"] == "refining_margin" or year["value"] is None:
         return None
     start = _first_day(year)
     names = [_period("Q", date(start.year + (month > 12), (month - 1) % 12 + 1, 1))[1] for month in (4, 7, 10, 13)]
-    quarters = [held.get((year["dataset"], year["item"], name)) for name in names]
+    quarters = [held.get((year["dataset"], year["item"], year["unit"], name)) for name in names]
     values = [_exactly(q["value"]) for q in quarters if q and q["value"] is not None]
     if len(values) < 4:
         return None
@@ -425,10 +428,17 @@ def _quarters_add_up(year: Entry, held: dict[tuple[str, str, str], Entry]) -> st
 def _result_rows(entries: list[Entry]) -> list[Row]:
     """Each company's latest figures, from its own filings."""
     latest = _latest(entries)
-    held = {(e["dataset"], e["item"], e["period"]): e for e in latest}
+    held = {(e["dataset"], e["item"], e["unit"], e["period"]): e for e in latest}
     return [{**_proof(e), "Company": e["company"], "Measure": e["dataset"].replace("_", " "), "Item": e["item"],
              "Financial year": e["financial_year"], "Period type": e["period_type"], "Period": e["period"],
              "Value": e["value"], "Unit": e["unit"], "Quarters add up": _quarters_add_up(e, held)} for e in latest]
+
+
+def _months(entry: Entry) -> list[str]:
+    """The months of a quarter, half year or financial year."""
+    start = _first_day(entry)
+    first = start.year * 12 + start.month - 1
+    return [f"{n // 12}-{n % 12 + 1:02}" for n in range(first, first + MONTHS_OF.get(entry["period_type"], 12))]
 
 
 def _beside_rows(official: list[Entry], filed: list[Entry]) -> list[Row]:
@@ -445,10 +455,7 @@ def _beside_rows(official: list[Entry], filed: list[Entry]) -> list[Row]:
     for own in _latest(filed):
         if own["dataset"] != "crude_processed" or own["unit"] != "million tonnes" or own["value"] is None:
             continue
-        start = _first_day(own)
-        first = start.year * 12 + start.month - 1
-        names = [f"{n // 12}-{n % 12 + 1:02}" for n in range(first, first + MONTHS_OF.get(own["period_type"], 12))]
-        parts = [months.get((own["company"], name), []) for name in names]
+        parts = [months.get((own["company"], name), []) for name in _months(own)]
         if not all(parts):
             continue  # a month is missing, so there is nothing to compare
         found = [entry for part in parts for entry in part]
@@ -460,6 +467,38 @@ def _beside_rows(official: list[Entry], filed: list[Entry]) -> list[Row]:
             "Difference": _plain(ppac - company), "Unit": "thousand tonnes", "Company's status": own["status"],
             "First seen (IST)": max(_time(entry["first_seen_at"]) for entry in (*found, own)),
             "PPAC link": found[0]["source_url"], "Company link": own["source_url"]})
+    return rows
+
+
+def _fuel_rows(official: list[Entry], filed: list[Entry], sells: dict[str, str]) -> list[Row]:
+    """What a company took in, next to how much of its product all of India used in the same months.
+
+    PPAC does not name these companies. The fuel use is not their own sales.
+    """
+    used = {(entry["item"], entry["period"]): entry for entry in _latest(official)
+            if (entry["dataset"], entry["period_type"], entry["unit"]) == ("fuel_use", "month", "thousand tonnes")
+            and entry["value"] is not None}
+    latest = _latest(filed)
+    profits = {(entry["item"], entry["unit"], entry["period"]): entry for entry in latest if entry["dataset"] == "net_profit"}
+    rows = []
+    for own in latest:
+        product = sells.get(own["company"])
+        if own["dataset"] != "revenue" or product is None:
+            continue
+        found = [used[product, name] for name in _months(own) if (product, name) in used]
+        if len(found) < len(_months(own)):
+            continue
+        profit = profits.get((own["item"], own["unit"], own["period"]))
+        both = [own, profit] if profit else [own]
+        states = {entry["status"] for entry in both}
+        rows.append({
+            "Company": own["company"], "Item": own["item"], "Period type": own["period_type"], "Period": own["period"],
+            "Financial year": own["financial_year"], "Revenue": own["value"], "Net profit": profit["value"] if profit else None,
+            "Unit": own["unit"], "Status": NEEDS_REVIEW if NEEDS_REVIEW in states else own["status"],
+            "PPAC product": product, "Fuel use is for": "All India",
+            "Fuel use": _plain(sum((_exactly(entry["value"]) for entry in found), Decimal(0))), "Fuel use unit": "thousand tonnes",
+            "First seen (IST)": max(_time(entry["first_seen_at"]) for entry in (*found, *both)),
+            "Company link": own["source_url"], "PPAC link": found[0]["source_url"]})
     return rows
 
 
@@ -476,6 +515,7 @@ def _workbook(feed: Feed, read: _Read, runs: list[_Run], beside: _Read) -> bytes
         "Promises": (_LATER, []),
         "Government statements": (_LATER, []),
         "PPAC against company": (_BESIDE_HEAD, _beside_rows(entries, beside.entries)),
+        "Company beside fuel use": (_FUEL_HEAD, _fuel_rows(entries, beside.entries, feed.beside.sells if feed.beside else {})),
         "Sources": (_SOURCE_HEAD, [*_source_rows(feed, read.records),
                                    *(_source_rows(feed.beside, beside.records) if feed.beside else [])]),
         "Run log": (_RUN_HEAD, [_run_row(feed, run) for run in runs]),

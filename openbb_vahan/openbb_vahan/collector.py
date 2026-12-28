@@ -290,6 +290,12 @@ def collect(root: Path, feed: Feed, tables: list[Table], attempts: int | None = 
     return results
 
 
+def _left_behind(args: argparse.Namespace, feed: Feed) -> list[Feed]:
+    """The feeds whose Excel file shows this feed's figures, and that do not run after it to make it again."""
+    return [other for name, other in FEEDS.items()
+            if other.beside and other.beside.id == feed.id and args.feed and name not in args.feed]
+
+
 def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: list[Table],
             results: list[dict[str, Any]], stopped: str | None = None) -> int:
     """Upload what was saved, then print and email how the run went. Returns the exit code."""
@@ -309,6 +315,7 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
         print(f"MONTH NOT JOINED: {type(e).__name__}: {e}", file=sys.stderr)
 
     outcome: dict[str, Any] = {}
+    others = _left_behind(args, feed)
     if feed.describe:
         try:
             summary = export(args.data_dir, feed)
@@ -316,6 +323,9 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
             said += f", {summary.recovered} recovered" if summary.recovered else ""
             outcome |= {"values": said, "changes": summary.changes}
             print(f"Values: {outcome['values']}")
+            for other in others:
+                export(args.data_dir, other)
+                print(f"{other.name}: Excel file made again with these figures")
         except (ArchiveError, OSError, ValueError, KeyError, TypeError) as e:
             # The numbers are safe, and the next run makes the files again.
             outcome["values_error"] = f"{type(e).__name__}: {e}"
@@ -325,6 +335,8 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
         try:
             outcome["upload"] = upload(args.data_dir, args.hf_dataset, feed.id)
             print(f"Upload: {outcome['upload']}")
+            for other in others:
+                print(f"Upload of the {other.name} files: {upload(args.data_dir, args.hf_dataset, other.id)}")
             stored.append(f"Hugging Face (private): https://huggingface.co/datasets/{args.hf_dataset}")
         except UploadError as e:
             outcome["upload_error"] = str(e)

@@ -141,7 +141,7 @@ class Feed:
     # error if anything about the table looks wrong. The collector does everything else.
     fetch: Callable[[str, int, Keep], list[Count] | Reading]
     links: Callable[[], Links]
-    page: dict[str, Any]  # its wording and breakdowns, for the dashboard
+    page: dict[str, Any]  # its wording for the dashboard, and the kind of Workbench it needs; see feed_pages
     # Whether its numbers may be added, across names and periods. Counts and sales may. Prices, rates and
     # levels, such as stock at the end of a month, may not.
     additive: bool = True
@@ -154,7 +154,6 @@ class Feed:
     history: Callable[[datetime], list[Table]] | None = None  # every table there is, for a first run with --history
     recover: Callable[[datetime], list[Table]] | None = None  # old reports, saved once with --recover
     recover_limit: float = 6 * 60 * 60  # seconds for those; a run that stops here goes on at the next
-    shown: bool = True  # whether the dashboard has it
     # What a breakdown's row is. A feed that has this gets JSON and Excel files after each run.
     describe: Callable[[str, str], Item] | None = None
     # Units of numbers that a source prints with more digits in one report than in another, and the fewest it uses:

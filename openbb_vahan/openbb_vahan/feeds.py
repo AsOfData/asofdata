@@ -1,6 +1,7 @@
 """The data feeds we collect. Adding one here is all the collector, the schedule and the dashboard need.
 
-See "Adding a feed" in the main README.
+Every feed here is listed under Feeds and opens in the one Workbench; none gets a page of its own. See "Adding a feed"
+in the main README.
 """
 
 from __future__ import annotations

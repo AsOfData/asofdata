@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from openbb_vahan.client import IST
 from openbb_vahan.company_feed import FILINGS
-from openbb_vahan.feed import Feed, Item, Keep, Measure, Reading, Table
+from openbb_vahan.feed import Feed, Item, Keep, Measure, Reading, Table, load_page
 from openbb_vahan.government_feed import GOVERNMENT
 from openbb_vahan.polite import ask
 from openbb_vahan.ppac_snapshots import PRINTED_TO, links, read_snapshot
@@ -100,10 +100,10 @@ def _describe(table: str, name: str) -> Item:
 
 PPAC = Feed(
     id="ppac", name="PPAC", url=SITE, metric="oil and gas", unit="see each table", main="crude_processed",
-    tables=_tables, fetch=_fetch, links=dict, page={}, decimals=True,
+    tables=_tables, fetch=_fetch, links=dict, page=load_page("ppac"), decimals=True,
     measures={**{name: table.measure for name, table in REPLIES.items()},
               **{name: file.measure for name, file in FILES.items()},
               SNAPSHOT: Measure("figures as they were in an old report", "see each row", url=REPORTS)},
-    history=_everything, recover=_recover, printed_to=PRINTED_TO, shown=False, describe=_describe,
+    history=_everything, recover=_recover, printed_to=PRINTED_TO, describe=_describe,
     beside=FILINGS, quotes=(FILINGS, GOVERNMENT),
 )

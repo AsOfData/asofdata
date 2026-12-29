@@ -188,8 +188,8 @@ def test_january_is_in_the_financial_year_that_began_in_april():
     assert ("crude_processed", 2027) in PPAC.tables(datetime(2027, 4, 1, 20, tzinfo=IST))
 
 
-def test_it_is_collected_but_not_on_the_dashboard():
+def test_it_is_collected_and_opens_in_the_workbench():
     assert FEEDS["ppac"] is PPAC
-    assert not PPAC.shown
+    assert PPAC.page["workbench"] == "tables"
     assert PPAC.decimals
     assert set(PPAC.measures) == set(REPLIES) | set(FILES) | {"snapshot"}

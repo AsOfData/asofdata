@@ -2,10 +2,13 @@ import { lineChart, rankedBars } from './charts.js'
 import { drawDesk, grouped, twoYears } from './desk.js'
 import { h } from './dom.js'
 import { feed, follow } from './feed.js'
-import { dayName, monthName, number, percent, PERIODS, runAt, runStatus, searchFeeds, shortDay, shortMonth, signed, time, YEAR } from './logic.js'
+import { fromAddress, toAddress } from './figures.js'
+import { dayName, feedOrder, monthName, number, percent, PERIODS, runAt, runStatus, searchFeeds, shortDay, shortMonth, signed, time, YEAR } from './logic.js'
 import { change, checkBadge, choices, empty, get, heading, note, options, panel, proof, table, tile } from './pieces.js'
+import { drawAllChanges, drawFilings, drawSaid, drawTables, loadTables, NOTHING_PICKED, tableTools } from './tables.js'
 
-const VIEWS = { feeds: 'Feeds', desk: 'Workbench', company: 'Company', changes: 'What changed', mix: 'Market mix', health: 'Data health' }
+// Every feed has the same views. `mix` and `said` are there only for feeds that have what they show.
+const VIEWS = { feeds: 'Feeds', desk: 'Workbench', company: 'Company', changes: 'What changed', mix: 'Market mix', said: 'Promises and statements', health: 'Data health' }
 const LINES = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)']
 const SHORT_SECTORS = { 'Automobile and Auto Components': 'Autos' }
 const SPEEDS = { 1: '1×', 2: '2×', 5: '5×' }
@@ -16,7 +19,7 @@ const MOST_SAVED = 20
 const $ = (id) => document.getElementById(id)
 const state = {
   feeds: [], words: '', category: '', runs: [], at: 0, view: 'desk', sector: '', symbol: '', month: null, mix: '', since: 0, playing: null, speed: 1,
-  month_picked: '', versus: null,
+  month_picked: '', versus: null, picks: { ...NOTHING_PICKED },
   desk: { sort: 'value', metric: 'value', mix: 'fuel', moves: 'pace', shift: 'share_gained', period: '1', wide: '', help: false },
 }
 let drawing = 0
@@ -75,7 +78,7 @@ async function loadDesk(overview) {
 
 // ---- The list of feeds ---
 
-const held = ({ status }) => (status ? `${monthName(status.first_month)} to ${monthName(status.last_month)}` : '–')
+const held = ({ status }) => (status?.first_month ? `${monthName(status.first_month)} to ${monthName(status.last_month)}` : '–')
 const health = ({ status, problem }) => {
   if (problem) return h('span', { class: 'badge warn', title: problem }, '! cannot be read')
   if (!status) return h('span', { class: 'sub' }, 'not collected yet')
@@ -83,11 +86,11 @@ const health = ({ status, problem }) => {
 }
 
 function feedRows() {
-  const shown = searchFeeds(state.feeds, state.words).filter((f) => !state.category || f.category === state.category)
+  const shown = searchFeeds(feedOrder(state.feeds), state.words).filter((f) => !state.category || f.category === state.category)
   if (!shown.length) return empty('No feed matches. Try a company, a source or a shorter word.')
   return table([['Feed', ''], ['Category', ''], ['Source', ''], ['Updates', ''], ['Companies', 'num'], ['History', ''], ['Last collected', ''], ['Status', '']],
     shown.map((f) => h('tr', { class: `${f.status ? 'link' : ''} ${f.id === feed.id ? 'picked' : ''}`, onclick: f.status && (() => openFeed(f.id)) },
-      h('td', { class: 'wrap' }, h('button', { type: 'button', class: 'linkish', disabled: !f.status }, f.name), h('div', { class: 'sub' }, f.about)),
+      h('td', { class: `wrap ${f.part_of ? 'part-of' : ''}` }, h('button', { type: 'button', class: 'linkish', disabled: !f.status }, f.name), h('div', { class: 'sub' }, f.about)),
       h('td', {}, f.category), h('td', {}, f.source_short), h('td', {}, f.cadence), h('td', { class: 'num' }, number(f.status?.companies.length)),
       h('td', {}, held(f)), h('td', {}, f.status ? time(f.status.latest) : '–'), h('td', {}, health(f)))))
 }
@@ -100,7 +103,7 @@ function drawFeeds() {
   const search = h('input', { type: 'search', id: 'search', placeholder: 'Feed, category, source or company', 'aria-label': 'Search feeds', value: state.words, oninput: (event) => redraw({ words: event.target.value }) })
   const covered = new Set(ready.flatMap((f) => f.status.companies.map((c) => c.symbol)))
   return [
-    heading('Feeds', 'Pick one to open it. Every feed uses the same workbench.'),
+    heading('Feeds', 'Pick one to open it. Every feed uses the same workbench. One set in under another is shown inside it.'),
     h('div', { class: 'tiles' }, tile('Feeds with data', number(ready.length)), tile('Categories', number(new Set(ready.map((f) => f.category)).size)), tile('Listed companies covered', number(covered.size))),
     h('div', { class: 'finder' }, search, h('select', { 'aria-label': 'Category', onchange: (event) => redraw({ category: event.target.value }) },
       h('option', { value: '' }, 'All categories'), categories.map((name) => h('option', { value: name, selected: name === state.category }, name)))),
@@ -195,8 +198,7 @@ function drawHealth() {
   ]
 }
 
-const LOADERS = {
-  feeds: async () => drawFeeds(),
+const MONTHS = {
   desk: loadDesk,
   company: async (overview) => {
     const symbol = state.symbol || biggest(overview)
@@ -210,8 +212,28 @@ const LOADERS = {
     return drawChanges(await get('compare', { start: state.runs[state.since].as_of, end: asOf() }))
   },
   mix: async () => drawMix(await get('breakdown', { dimension: state.mix, as_of: asOf() })),
-  health: async () => drawHealth(),
 }
+
+const pick = (next) => go({ picks: { ...state.picks, ...next } })
+const TABLES = {
+  desk: async (view) => drawTables(view, { ...state.desk, onwide: set('wide'), onpick: pick }),
+  company: (view) => drawFilings(view, state.picks, state.symbol, pick),
+  changes: drawAllChanges,
+  said: drawSaid,
+}
+
+// The kinds of feed the Workbench can show. A feed names its own as `workbench`. The frame, the menu, Replay, saved
+// views and export are the same for all; a new kind needs only what it loads, its tools and its views.
+const KINDS = {
+  months: { load: () => get('overview', { as_of: asOf() }), tools: monthTools, views: MONTHS },
+  tables: {
+    load: () => loadTables(state.picks, state.view, isLatest() ? {} : { as_of: asOf() }, asOf()),
+    tools: (view) => tableTools(view, { onpick: pick, stepper }), views: TABLES,
+  },
+}
+const SAME_FOR_ALL = { feeds: async () => drawFeeds(), health: async () => drawHealth() }
+const kindOf = () => KINDS[feed.workbench ?? 'months']
+const hasView = (id) => id in SAME_FOR_ALL || (id in kindOf().views && (id !== 'mix' || Object.keys(feed.breakdowns).length > 0))
 
 // ---- Frame --------------------------------------------------------------------------------------
 
@@ -219,21 +241,23 @@ const field = (label, ...content) => h('div', { class: 'field' }, h('small', {},
 const companyOptions = (overview, picked) => overview.sectors.map((s) => h('optgroup', { label: s.name },
   s.companies.map((c) => h('option', { value: c.symbol, selected: c.symbol === picked }, `${c.symbol} · ${c.name}`))))
 
-function monthStepper(overview) {
-  const months = overview.months.filter((m) => m.complete).map((m) => m.month)
-  const at = months.indexOf(pickedMonth(overview))
-  const step = (by, label, sign) => h('button', { type: 'button', 'aria-label': label, disabled: !months[at + by], onclick: () => go({ month_picked: months[at + by] }) }, sign)
-  return [step(-1, 'Earlier month', '‹'), h('select', { id: 'month', 'aria-label': 'Month', onchange: (event) => go({ month_picked: event.target.value }) },
-    [...months].reverse().map((m) => h('option', { value: m, selected: m === months[at] }, monthName(m)))), step(1, 'Later month', '›')]
+// One period at a time, or any from the list.
+function stepper(periods, picked, name, onpick) {
+  const at = periods.indexOf(picked)
+  const step = (by, label, sign) => h('button', { type: 'button', 'aria-label': label, disabled: !periods[at + by], onclick: () => onpick(periods[at + by]) }, sign)
+  return [step(-1, 'Earlier', '‹'), h('select', { id: 'month', 'aria-label': 'Period', onchange: (event) => onpick(event.target.value) },
+    [...periods].reverse().map((p) => h('option', { value: p, selected: p === picked }, name(p)))), step(1, 'Later', '›')]
 }
+const monthStepper = (overview) => stepper(overview.months.filter((m) => m.complete).map((m) => m.month), pickedMonth(overview), monthName, (month) => go({ month_picked: month }))
 
 const showing = () => saved.find((view) => view.address === location.hash)
 
 // Like the browser's bookmarks, but for a view: the feed, company, period, comparison and replay time.
 function savedViews() {
   const keep = (views) => { saved = views.slice(0, MOST_SAVED); store.write('views', saved); draw() }
-  const name = () => [feed.name, state.symbol || SHORT_SECTORS[state.sector] || state.sector || feed.market, state.versus !== null && `against ${state.versus || feed.market}`,
-    PERIODS[state.desk.period], state.month_picked && monthName(state.month_picked), !isLatest() && `known ${shortDay(asOf())}`].filter(Boolean).join(' · ')
+  const picks = () => [feed.tables[state.picks.dataset], state.picks.item, state.picks.period]
+  const name = () => (feed.tables ? [feed.name, ...picks(), !isLatest() && `known ${shortDay(asOf())}`] : [feed.name, state.symbol || SHORT_SECTORS[state.sector] || state.sector || feed.market, state.versus !== null && `against ${state.versus || feed.market}`,
+    PERIODS[state.desk.period], state.month_picked && monthName(state.month_picked), !isLatest() && `known ${shortDay(asOf())}`]).filter(Boolean).join(' · ')
   const now = showing()
   return h('div', { class: 'field saved' },
     saved.length > 0 && h('select', { id: 'views', 'aria-label': 'Saved views', onchange: (event) => { location.hash = event.target.value } },
@@ -242,7 +266,7 @@ function savedViews() {
       : h('button', { type: 'button', onclick: () => keep([{ name: name(), address: location.hash }, ...saved]) }, 'Save view'))
 }
 
-function drawTools(overview) {
+function monthTools(overview) {
   const sectors = Object.fromEntries(overview.sectors.map((s) => [s.name, SHORT_SECTORS[s.name] ?? s.name]))
   const company = h('select', { id: 'company', 'aria-label': 'Company', onchange: (event) => go({ symbol: event.target.value }) }, h('option', { value: '' }, 'Any company'), companyOptions(overview, state.symbol))
   const none = 'none'
@@ -250,27 +274,28 @@ function drawTools(overview) {
     h('option', { value: none }, 'Nothing'), h('option', { value: '', selected: state.versus === '' }, feed.market),
     h('optgroup', { label: 'Sectors' }, Object.entries(sectors).map(([name, short]) => h('option', { value: name, selected: name === state.versus }, short))), companyOptions(overview, state.versus))
   const desk = state.view === 'desk'
-  $('tools').hidden = !desk && state.view !== 'company'
-  $('tools').replaceChildren(...[
+  if (!desk && state.view !== 'company') return []
+  return [
     desk && field('Sector', h('div', { class: 'segment', role: 'group' }, options({ '': feed.market, ...sectors, ...(starred.size && { [WATCH]: `${WATCH} Watchlist` }) }, state.sector, (sector) => go({ sector, symbol: '' })))),
     field('Company', company),
     desk && field('Month', ...monthStepper(overview)),
     desk && field('Look over', choices(PERIODS, state.desk.period, set('period'))),
     desk && field('Compare with', versus),
-    desk && savedViews(),
-  ].filter(Boolean))
+  ]
 }
 
 const pageTabs = [...$('tabs').children] // pages of their own, so they open even when the archive cannot be read
 
 function drawFrame() {
   $('feed').textContent = `${feed.name} ▾`
-  $('source').textContent = `Source: ${feed.source}. ${feed.caution} Sectors are NSE’s, checked on 23 Dec 2026. Research data, not investment advice.`
+  $('source').textContent = `Source: ${feed.source}. ${feed.caution} ${feed.breakdowns ? 'Sectors are NSE’s, checked on 23 Dec 2026. ' : ''}Research data, not investment advice.`
+  $('credit').hidden = !feed.credit
+  $('credit').textContent = feed.credit ?? ''
   document.title = `AsOfData · ${feed.name}`
   const run = state.runs[state.at]
   $('help').hidden = state.view !== 'desk'
   $('help').setAttribute('aria-pressed', String(state.desk.help))
-  $('tabs').replaceChildren(...Object.entries(VIEWS).filter(([id]) => id !== 'mix' || Object.keys(feed.breakdowns).length).map(([id, label]) => h('button', { type: 'button', 'aria-current': id === state.view && 'page', onclick: () => go({ view: id }) }, label)), ...pageTabs)
+  $('tabs').replaceChildren(...Object.entries(VIEWS).filter(([id]) => hasView(id)).map(([id, label]) => h('button', { type: 'button', 'aria-current': id === state.view && 'page', onclick: () => go({ view: id }) }, label)), ...pageTabs)
   $('when').textContent = `Known on ${time(run.as_of)}${isLatest() ? ' · latest' : ''}`
   $('from').textContent = shortDay(state.runs[0].as_of)
   $('to').textContent = shortDay(state.runs.at(-1).as_of)
@@ -293,15 +318,21 @@ async function draw() {
   const mine = ++drawing
   drawFrame()
   let content
-  let overview
+  let tools = []
   try {
-    overview = await get('overview', { as_of: asOf() })
-    content = await LOADERS[state.view](overview)
+    if (state.view in SAME_FOR_ALL) content = await SAME_FOR_ALL[state.view]()
+    else {
+      const { load, tools: toolsFor, views } = kindOf()
+      const view = await load()
+      tools = [...toolsFor(view), state.view === 'desk' && savedViews()].filter(Boolean)
+      content = await views[state.view](view)
+    }
   } catch (error) {
     content = [empty(`Could not show this: ${error.message}`)]
   }
   if (mine !== drawing) return // a newer choice was made while this one loaded
-  if (overview) drawTools(overview)
+  $('tools').hidden = !tools.length
+  $('tools').replaceChildren(...tools)
   $('main').className = state.view === 'desk' ? 'full' : ''
   $('main').replaceChildren(...content.flat().filter(Boolean))
 }
@@ -312,16 +343,19 @@ function go(next) {
   if (state.month_picked) address.set('month', state.month_picked)
   if (state.versus !== null) address.set('versus', state.versus)
   if (!isLatest()) address.set('as_of', asOf())
+  if (feed.tables) for (const [key, value] of Object.entries(toAddress(state.picks))) address.set(key, value)
   history.replaceState(null, '', `#${address}`)
   return draw()
 }
 
 // Shows another feed as it was known at the moment on screen.
-async function openFeed(id, symbol = '') {
+async function openFeed(id, symbol = '', view = symbol ? 'company' : 'desk') {
   stop()
+  const { part_of: part } = state.feeds.find((f) => f.id === id)
+  if (part) return openFeed(part.feed, symbol, part.view)
   const as_of = isLatest() ? null : asOf()
   if (id !== feed.id) await loadFeed(id)
-  return go({ view: symbol ? 'company' : 'desk', at: runAt(state.runs, as_of), sector: '', symbol, versus: null, month: null, since: 0, mix: Object.keys(feed.breakdowns)[0] ?? '' })
+  return go({ view, picks: { ...NOTHING_PICKED }, at: runAt(state.runs, as_of), sector: '', symbol, versus: null, month: null, since: 0, mix: Object.keys(feed.breakdowns ?? {})[0] ?? '' })
 }
 
 const openCompany = (symbol, month = null) => {
@@ -358,8 +392,8 @@ function shortcut(event) {
   if (state.view !== 'desk' || event.ctrlKey || event.metaKey || event.altKey || event.target.closest('input, select, textarea')) return
   const click = (label) => document.querySelector(`#tools [aria-label="${label}"]`)?.click()
   const keys = {
-    ArrowLeft: () => click('Earlier month'), ArrowRight: () => click('Later month'), 1: () => set('period')('1'), 3: () => set('period')('3'), f: () => set('period')('fy'),
-    '/': () => $('company').focus(), h: () => $('help').click(), r: play, Escape: () => go({ symbol: '', versus: null }),
+    ArrowLeft: () => click('Earlier'), ArrowRight: () => click('Later'), 1: () => set('period')('1'), 3: () => set('period')('3'), f: () => set('period')('fy'),
+    '/': () => ($('company') ?? $('item'))?.focus(), h: () => $('help').click(), r: play, Escape: () => go({ symbol: '', versus: null, picks: { ...state.picks, item: '', period: '' } }),
   }
   if (!Object.hasOwn(keys, event.key)) return
   event.preventDefault()
@@ -386,7 +420,7 @@ async function start() {
   Object.assign(state.desk, store.read('desk', {}))
   try {
     state.feeds = await get('feeds')
-    if (!state.feeds.some((f) => f.status)) {
+    if (!state.feeds.some(opens)) {
       $('main').replaceChildren(empty(state.feeds.find((f) => f.problem)?.problem ?? 'Nothing has been collected yet. Run the collector first.'))
       return
     }
@@ -396,6 +430,9 @@ async function start() {
     $('main').replaceChildren(empty(`Could not read the archive: ${error.message}`))
   }
 }
+
+// A feed with data and a Workbench of its own.
+const opens = (f) => f.status && !f.part_of
 
 async function loadFeed(id) {
   drawing += 1 // anything still loading belongs to the feed we are leaving
@@ -407,17 +444,18 @@ async function loadFeed(id) {
 async function showAddress() {
   stop()
   const address = new URLSearchParams(location.hash.slice(1))
-  const ready = state.feeds.filter((f) => f.status)
+  const ready = state.feeds.filter(opens)
   await loadFeed((ready.find((f) => f.id === address.get('feed')) ?? ready[0]).id)
   state.desk.period = [address.get('period'), state.desk.period].find((period) => period in PERIODS) ?? '1'
   return go({
     at: runAt(state.runs, address.get('as_of')),
-    view: address.get('view') in VIEWS ? address.get('view') : 'desk',
+    view: hasView(address.get('view')) ? address.get('view') : 'desk',
+    picks: fromAddress(address, NOTHING_PICKED),
     sector: address.get('sector') === WATCH && !starred.size ? '' : address.get('sector') ?? '',
     symbol: address.get('symbol') ?? '',
     month_picked: address.get('month') ?? '',
     versus: address.get('versus'),
-    mix: address.get('mix') in feed.breakdowns ? address.get('mix') : Object.keys(feed.breakdowns)[0] ?? '',
+    mix: address.get('mix') in (feed.breakdowns ?? {}) ? address.get('mix') : Object.keys(feed.breakdowns ?? {})[0] ?? '',
   })
 }
 

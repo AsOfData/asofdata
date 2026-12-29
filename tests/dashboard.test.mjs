@@ -4,13 +4,14 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import * as logic from '../openbb_vahan/openbb_vahan/static/logic.js'
-import * as oil from '../openbb_vahan/openbb_vahan/static/oil/figures.js'
+import * as figures from '../openbb_vahan/openbb_vahan/static/figures.js'
 import * as strategy from '../openbb_vahan/openbb_vahan/static/strategy/pages.js'
 
 const month = (name, value, complete = true) => ({ month: name, value, complete })
 
 // The feed's own description, the same file the server sends to the page.
 const vahan = JSON.parse(readFileSync(new URL('../openbb_vahan/openbb_vahan/feed_pages/vahan.json', import.meta.url), 'utf8'))
+const ppac = JSON.parse(readFileSync(new URL('../openbb_vahan/openbb_vahan/feed_pages/ppac.json', import.meta.url), 'utf8'))
 const fuelFamily = logic.familyIn(vahan.breakdowns.fuel.families)
 const vehicleFamily = logic.familyIn(vahan.breakdowns.vehicle_category.families)
 
@@ -535,86 +536,167 @@ test('strategy: a fee that came back is not shown as a cost', () => {
   shows(strategyPage('#live/closed-trades', { ...results, trades: [{ ...trade, fees: -0.8 }] }), '+4.00 −0.80')
 })
 
-// ---- Oil and gas ----
+// ---- Feeds of many tables, such as oil and gas ----
 
 const figure = (item, period, value, more = {}) => ({ item, period, value, period_type: 'month', is_total: false, ...more })
 
 test('a number keeps every digit it was printed with', () => {
-  assert.equal(oil.exact(2.2923131297), '2.2923131297')
-  assert.equal(oil.exact(12943.79232545), '12,943.79232545')
-  assert.equal(oil.exact(0), '0')
+  assert.equal(figures.exact(2.2923131297), '2.2923131297')
+  assert.equal(figures.exact(12943.79232545), '12,943.79232545')
+  assert.equal(figures.exact(0), '0')
 })
 
 test('a blank is a dash, never zero', () => {
-  assert.equal(oil.exact(null), '–')
+  assert.equal(figures.exact(null), '–')
 })
 
 test('periods are named in words', () => {
-  assert.equal(oil.periodName('2026-11'), 'Nov 2026')
-  assert.equal(oil.periodName('2025-26'), 'FY 2025-26')
-  assert.equal(oil.periodName('2026-04-01'), '01 Apr 2026')
-  assert.equal(oil.periodName('2026-07 to 2026-09'), 'Jul to Sep 2026')
-  assert.equal(oil.periodName('2025-10 to 2026-03'), 'Oct 2025 to Mar 2026')
+  assert.equal(figures.periodName('2026-11'), 'Nov 2026')
+  assert.equal(figures.periodName('2025-26'), 'FY 2025-26')
+  assert.equal(figures.periodName('2026-04-01'), '01 Apr 2026')
+  assert.equal(figures.periodName('2026-07 to 2026-09'), 'Jul to Sep 2026')
+  assert.equal(figures.periodName('2025-10 to 2026-03'), 'Oct 2025 to Mar 2026')
 })
 
 test('a year like 2011-12 is a financial year when the source says so, and a month otherwise', () => {
-  assert.equal(oil.periodName('2011-12', 'financial year'), 'FY 2011-12')
-  assert.equal(oil.periodName('2011-12', 'month'), 'Dec 2011')
+  assert.equal(figures.periodName('2011-12', 'financial year'), 'FY 2011-12')
+  assert.equal(figures.periodName('2011-12', 'month'), 'Dec 2011')
 })
 
 test('short names of fuels are explained, and others are left as printed', () => {
-  assert.equal(oil.itemName('HSD'), 'Diesel (HSD)')
-  assert.equal(oil.itemName('Import: MS'), 'Import: Petrol (MS)')
-  assert.equal(oil.itemName('BPCL-KOCHI, KERALA'), 'BPCL-KOCHI, KERALA')
+  assert.equal(figures.itemName('HSD', ppac.items), 'Diesel (HSD)')
+  assert.equal(figures.itemName('Import: MS', ppac.items), 'Import: Petrol (MS)')
+  assert.equal(figures.itemName('BPCL-KOCHI, KERALA', ppac.items), 'BPCL-KOCHI, KERALA')
 })
 
 test('a month that is missing is a gap in the line, not a zero', () => {
-  const line = oil.lineOf([figure('A', '2026-01', 5), figure('A', '2025-11', 3)])
+  const line = figures.lineOf([figure('A', '2026-01', 5), figure('A', '2025-11', 3)])
   assert.deepEqual(line, { periods: ['2025-11', '2025-12', '2026-01'], values: [3, null, 5] })
 })
 
 test('missing quarters and financial years are gaps too', () => {
   const quarter = (period, value) => figure('A', period, value, { period_type: 'quarter' })
-  assert.deepEqual(oil.lineOf([quarter('2025-04 to 2025-06', 1), quarter('2025-10 to 2025-12', 2)]),
+  assert.deepEqual(figures.lineOf([quarter('2025-04 to 2025-06', 1), quarter('2025-10 to 2025-12', 2)]),
     { periods: ['2025-04 to 2025-06', '2025-07 to 2025-09', '2025-10 to 2025-12'], values: [1, null, 2] })
   const year = (period, value) => figure('A', period, value, { period_type: 'financial year' })
-  assert.deepEqual(oil.lineOf([year('2013-14', 1), year('2015-16', 2)]), { periods: ['2013-14', '2014-15', '2015-16'], values: [1, null, 2] })
+  assert.deepEqual(figures.lineOf([year('2013-14', 1), year('2015-16', 2)]), { periods: ['2013-14', '2014-15', '2015-16'], values: [1, null, 2] })
 })
 
 test('half years are half a year apart', () => {
   const half = (period, value) => figure('A', period, value, { period_type: 'half year' })
-  assert.deepEqual(oil.lineOf([half('2025-04 to 2025-09', 1), half('2026-04 to 2026-09', 2)]).periods,
+  assert.deepEqual(figures.lineOf([half('2025-04 to 2025-09', 1), half('2026-04 to 2026-09', 2)]).periods,
     ['2025-04 to 2025-09', '2025-10 to 2026-03', '2026-04 to 2026-09'])
 })
 
 test('dates are shown as they are, because they need not be regular', () => {
   const day = (period, value) => figure('A', period, value, { period_type: 'date' })
-  assert.deepEqual(oil.lineOf([day('2025-04-01', 1), day('2012-04-01', 2)]).periods, ['2012-04-01', '2025-04-01'])
+  assert.deepEqual(figures.lineOf([day('2025-04-01', 1), day('2012-04-01', 2)]).periods, ['2012-04-01', '2025-04-01'])
 })
 
 test('the ranking is of the latest period, biggest first, without totals and blanks', () => {
   const rows = [figure('A', '2026-10', 99), figure('A', '2026-11', 5), figure('B', '2026-11', 7), figure('C', '2026-11', null), figure('ALL', '2026-11', 12, { is_total: true })]
-  assert.deepEqual(oil.ranking(rows), { period: '2026-11', rows: [{ item: 'B', value: 7 }, { item: 'A', value: 5 }] })
+  assert.deepEqual(figures.ranking(rows), { period: '2026-11', rows: [{ item: 'B', value: 7 }, { item: 'A', value: 5 }] })
 })
 
 test('a table of totals only has no ranking', () => {
-  assert.equal(oil.ranking([figure('ALL', '2026-11', 12, { is_total: true })]), null)
+  assert.equal(figures.ranking([figure('ALL', '2026-11', 12, { is_total: true })]), null)
 })
 
 test('the first item shown is the largest total, so India and not one company', () => {
-  assert.equal(oil.firstItem([figure('GRAND TOTAL', '2026-11', 24038, { is_total: true }), figure('RIL TOTAL', '2026-11', 6272, { is_total: true }), figure('BLANK', '2026-11', null, { is_total: true })]), 'GRAND TOTAL')
+  assert.equal(figures.firstItem([figure('GRAND TOTAL', '2026-11', 24038, { is_total: true }), figure('RIL TOTAL', '2026-11', 6272, { is_total: true }), figure('BLANK', '2026-11', null, { is_total: true })]), 'GRAND TOTAL')
 })
 
 test('the first item shown is the total with the latest figure', () => {
-  assert.equal(oil.firstItem([figure('A', '2026-11', 1), figure('OLD TOTAL', '2025-01', 9, { is_total: true }), figure('TOTAL', '2026-11', 5, { is_total: true })]), 'TOTAL')
-  assert.equal(oil.firstItem([figure('A', '2026-10', 1), figure('B', '2026-11', 1)]), 'B')
+  assert.equal(figures.firstItem([figure('A', '2026-11', 1), figure('OLD TOTAL', '2025-01', 9, { is_total: true }), figure('TOTAL', '2026-11', 5, { is_total: true })]), 'TOTAL')
+  assert.equal(figures.firstItem([figure('A', '2026-10', 1), figure('B', '2026-11', 1)]), 'B')
 })
 
 test('kinds of period are offered only if there are any', () => {
-  assert.deepEqual(oil.kindsOf([figure('A', '2025-26', 1, { period_type: 'financial year' }), figure('A', '2026-11', 1)]), { month: 'Months', 'financial year': 'Financial years' })
+  assert.deepEqual(figures.kindsOf([figure('A', '2025-26', 1, { period_type: 'financial year' }), figure('A', '2026-11', 1)]), { month: 'Months', 'financial year': 'Financial years' })
 })
 
 test('a promise that is due and that nobody has checked says so', () => {
-  assert.equal(oil.promiseStatus({ status: null }), 'due, result not checked yet')
-  assert.equal(oil.promiseStatus({ status: 'met' }), 'met')
+  assert.equal(figures.promiseStatus({ status: null }), 'due, result not checked yet')
+  assert.equal(figures.promiseStatus({ status: 'met' }), 'met')
+})
+
+test('the ranking can be of an earlier period', () => {
+  const rows = [figure('A', '2026-10', 99), figure('A', '2026-11', 5)]
+  assert.deepEqual(figures.ranking(rows, '2026-10'), { period: '2026-10', rows: [{ item: 'A', value: 99 }] })
+  assert.equal(figures.ranking(rows, '2026-09'), null)
+})
+
+test('a period is over only when its last month is', () => {
+  assert.equal(figures.isOver('2026-11', '2026-12-29T20:06:00+05:30'), true)
+  assert.equal(figures.isOver('2026-12', '2026-12-29T20:06:00+05:30'), false)
+  assert.equal(figures.isOver('2026-10 to 2026-12', '2026-12-29T20:06:00+05:30'), false)
+  assert.equal(figures.isOver('2026-07 to 2026-09', '2026-12-29T20:06:00+05:30'), true)
+  assert.equal(figures.isOver('2026-27', '2026-12-29T20:06:00+05:30', 'financial year'), false)
+  assert.equal(figures.isOver('2025-26', '2026-12-29T20:06:00+05:30', 'financial year'), true)
+  assert.equal(figures.isOver('2026-04-01', '2026-12-29T20:06:00+05:30', 'date'), true)
+})
+
+test('a figure is compared with the period before and the same one last year', () => {
+  const rows = [figure('A', '2025-11', 50), figure('A', '2026-10', 80), figure('A', '2026-11', 100)]
+  const found = figures.standingOf(rows, '2026-11')
+  assert.deepEqual([found.value, found.on_previous, found.on_year], [100, 0.25, 1])
+  assert.equal(found.row, rows[2])
+})
+
+test('a comparison with a blank, a zero or a gap is unknown', () => {
+  const rows = [figure('A', '2025-11', 0), figure('A', '2026-10', null), figure('A', '2026-11', 100)]
+  const found = figures.standingOf(rows, '2026-11')
+  assert.deepEqual([found.on_previous, found.on_year], [null, null])
+  assert.deepEqual([figures.standingOf([rows[2]], '2026-11').on_previous, figures.standingOf([rows[2]], '2026-11').on_year], [null, null])
+})
+
+test('quarters and financial years are compared with their own kind', () => {
+  const quarter = (period, value) => figure('A', period, value, { period_type: 'quarter' })
+  const quarters = [quarter('2025-04 to 2025-06', 10), quarter('2026-01 to 2026-03', 20), quarter('2026-04 to 2026-06', 30)]
+  assert.deepEqual([figures.standingOf(quarters, '2026-04 to 2026-06').on_previous, figures.standingOf(quarters, '2026-04 to 2026-06').on_year], [0.5, 2])
+  const years = [figure('A', '2024-25', 10, { period_type: 'financial year' }), figure('A', '2025-26', 15, { period_type: 'financial year' })]
+  assert.deepEqual([figures.standingOf(years, '2025-26').on_previous, figures.standingOf(years, '2025-26').on_year], [0.5, 0.5])
+})
+
+test('dates are compared with the date before, and never with last year', () => {
+  const day = (period, value) => figure('A', period, value, { period_type: 'date' })
+  const found = figures.standingOf([day('2024-04-01', 10), day('2026-04-01', 20)], '2026-04-01')
+  assert.deepEqual([found.on_previous, found.on_year], [1, null])
+})
+
+test('what is picked falls back to something the table has', () => {
+  const datasets = [{ id: 'fuel', units: ['tonnes', 'litres'] }, { id: 'price', units: ['dollars'] }]
+  assert.deepEqual(figures.tableOf(datasets, { dataset: 'price', unit: 'tonnes' }), { dataset: datasets[1], unit: 'dollars' })
+  assert.deepEqual(figures.tableOf(datasets, { dataset: 'gone', unit: 'litres' }), { dataset: datasets[0], unit: 'litres' })
+  const rows = [figure('A', '2026-11', 5), figure('B', '2026-11', 7, { is_total: true }), figure('A', '2026-12', 6), figure('B', '2026-12', 8, { is_total: true })]
+  const now = '2026-12-29T20:06:00+05:30'
+  assert.deepEqual(figures.pickedOf(rows, {}, now), { kind: 'month', item: 'B', period: '2026-11' })
+  assert.deepEqual(figures.pickedOf(rows, { item: 'A', period: '2026-12', kind: 'quarter' }, now), { kind: 'month', item: 'A', period: '2026-12' })
+  assert.deepEqual(figures.pickedOf(rows.slice(2), { item: 'Z', period: '1999-01' }, now), { kind: 'month', item: 'B', period: '2026-12' })
+})
+
+// ---- The list of feeds ----
+
+test('a feed that another one shows is listed right under it', () => {
+  const list = [{ id: 'vahan' }, { id: 'filings', part_of: { feed: 'ppac', view: 'company' } }, { id: 'ppac' }]
+  assert.deepEqual(logic.feedOrder(list).map((f) => f.id), ['vahan', 'ppac', 'filings'])
+})
+
+test('a feed whose parent is not in the list is still listed', () => {
+  assert.deepEqual(logic.feedOrder([{ id: 'filings', part_of: { feed: 'ppac' } }]).map((f) => f.id), ['filings'])
+})
+
+test('a feed is found by the name of a table in it', () => {
+  assert.deepEqual(logic.searchFeeds([{ ...ppac, id: 'ppac' }, { ...vahan, id: 'vahan' }], 'cooking gas').map((f) => f.id), ['ppac'])
+})
+
+test('failures told as one line still count as many', () => {
+  assert.equal(logic.runStatus({ saved: 158, tried: 188, failures: ['30 other files: could not be read'], missing: [] }).text, '158 of 188 tables')
+})
+
+test('what is picked in a table survives in an address beside the settings of the frame', () => {
+  const picks = { dataset: 'fuel_use', unit: '', period: '2026-10' }
+  const address = new URLSearchParams({ feed: 'ppac', period: '3', ...figures.toAddress(picks) })
+  assert.equal(address.get('period'), '3')
+  assert.deepEqual(figures.fromAddress(address, { dataset: '', unit: '', period: '' }), picks)
 })

@@ -1,0 +1,10 @@
+{
+  "part_of": { "feed": "ppac", "view": "said" },
+  "name": "Government statements, oil and gas",
+  "category": "Energy",
+  "source": "The government’s own press releases",
+  "source_short": "Government, public",
+  "cadence": "Looked for daily",
+  "about": "What the government said and promised, word for word. Shown in Oil and gas once a person has approved it.",
+  "caution": "Only sentences that a person has approved are shown."
+}

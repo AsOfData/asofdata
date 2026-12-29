@@ -20,7 +20,7 @@ import requests
 
 from openbb_vahan.client import IST
 from openbb_vahan.company_results import KINDS, describe, read_results, reader
-from openbb_vahan.feed import Feed, Keep, Measure, Reading, SourceRefused, Table
+from openbb_vahan.feed import Feed, Keep, Measure, Reading, SourceRefused, Table, load_page
 from openbb_vahan.polite import ask
 from openbb_vahan.quotes import promises
 
@@ -258,9 +258,9 @@ def _fetch(name: str, number: int, keep: Keep) -> Reading:
 
 FILINGS = Feed(
     id="companies", name="Company filings", url="https://www.cpcl.co.in", metric="results", unit="see each row",
-    main="CPCL", tables=_tables, fetch=_fetch, links=dict, page={}, decimals=True, frequency="Q",
+    main="CPCL", tables=_tables, fetch=_fetch, links=dict, page=load_page("companies"), decimals=True, frequency="Q",
     measures={code: Measure("results as filed", "see each row", frequency="Q", url=company.results)
               for code, company in COMPANIES.items()},
     sells={code: company.sells for code, company in COMPANIES.items() if company.sells},
-    attempts=2, history=_everything, once=True, shown=False, describe=describe, workbook=False,
+    attempts=2, history=_everything, once=True, describe=describe, workbook=False,
 )

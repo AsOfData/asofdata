@@ -9,6 +9,7 @@
 - **`main` changes only through pull requests.** Never commit or push to `main` directly. Merge only when `ready-to-merge` is green, on GitHub, signed in as AsOfData, with **Create a merge commit** (not squash or rebase). `README.md` has the GitHub email settings. Claude never merges unless asked.
 - Before asking to push, run the checks in `README.md` ("Checks") and show the results.
 - If a check finds a real problem, show it. Never weaken or skip a check, or lower the coverage minimum, to get a pass.
+- **Every feed goes in Feeds and the one Workbench.** No feed gets a page, tab or menu of its own. Follow "Adding a feed" in `README.md`. In a review, check this and look at the page; green CI is not enough.
 - Tests and CI never call the live Vahan site. Use the saved data. Never edit `probe_export.xlsx` or its fingerprint in `ci/saved_data.sha256`.
 - Never force-push.
 - The checks in `.githooks/` enforce the email and the remote. Turn them on once per clone with `git config core.hooksPath .githooks`. Never bypass them with `--no-verify`.

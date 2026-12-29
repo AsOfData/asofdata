@@ -27,7 +27,7 @@ import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import CloudCopy
-from openbb_vahan.feed import FREQUENCIES, Feed, Link, Links, link_on
+from openbb_vahan.feed import FREQUENCIES, Feed, Link, Links, Table, link_on
 from openbb_vahan.joined import JoinedFile, joined_name, open_joined
 from openbb_vahan.record_index import INDEX, load, record_names
 from openbb_vahan.vahan_feed import VAHAN
@@ -394,9 +394,14 @@ class Archive:
             failures = [f"{name} {year}: {error}" for (name, year), error in last.items() if error is not None]
             runs.append({"as_of": group[-1]["known_at"].isoformat(), "saved": len(last) - len(failures),
                          "failures": failures,
-                         "missing": [f"{name} {year}" for name, year in self._feed.tables(group[0]["known_at"])
+                         "missing": [f"{name} {year}" for name, year in self._expected(group[0]["known_at"])
                                      if (name, year) not in last]})
         return runs
+
+    def _expected(self, when: datetime) -> list[Table]:
+        """What a full run then should have collected. A feed of files that never change gets its list from the
+        source's own site, and looking at the dashboard must not ask a source anything."""
+        return [] if self._feed.once else self._feed.tables(when)
 
     def status(self) -> dict[str, Any] | None:
         """What this feed holds now, or None if there is nothing to show yet."""

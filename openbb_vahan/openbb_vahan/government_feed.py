@@ -12,7 +12,7 @@ from datetime import date, datetime
 from functools import cache, lru_cache
 from html import unescape
 
-from openbb_vahan.feed import Feed, Item, Keep, Reading, Table
+from openbb_vahan.feed import Feed, Item, Keep, Reading, Table, load_page
 from openbb_vahan.polite import ask
 from openbb_vahan.quotes import MONTHS, promises, statements
 
@@ -112,6 +112,6 @@ def _describe(table: str, name: str) -> Item:
 GOVERNMENT = Feed(
     id="government", name="Government statements", url=LIST_PAGE, metric="statements", unit="none", main=RELEASE,
     time_limit=10 * 60,  # a day takes two minutes; the history goes on at the next run
-    tables=_tables, fetch=_fetch, links=dict, page={}, attempts=2, history=_history, once=True, shown=False,
+    tables=_tables, fetch=_fetch, links=dict, page=load_page("government"), attempts=2, history=_history, once=True,
     describe=_describe, workbook=False,
 )

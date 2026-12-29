@@ -237,5 +237,5 @@ def test_only_companies_whose_terms_we_read_are_asked():
 def test_it_runs_before_ppac_which_shows_its_figures_beside_its_own():
     assert ORDER == ["vahan", "companies", "government", "ppac"]
     assert PPAC.beside is FEEDS["companies"]
-    assert not FEEDS["companies"].shown
+    assert FEEDS["companies"].page["part_of"] == {"feed": "ppac", "view": "company"}
     assert FEEDS["companies"].once

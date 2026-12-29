@@ -161,7 +161,7 @@ The `ppac` feed collects India's official oil and gas figures from the [Petroleu
 - **Old figures:** add `--feed ppac --recover` to the command above, once, to read history from PPAC's old [monthly Snapshot reports](#old-figures-from-ppacs-snapshot-reports). It does not collect today's tables.
 - **If a table changes shape**, that table stops and the email says why. That means a new or missing name, a cell that is not a number, or parts that no longer add up. The original is still saved, and the other tables go on.
 - **If PPAC refuses us**, the feed stops for that run and does not ask again until the next look.
-- **On the dashboard** it is under [Oil and gas](#oil-and-gas-on-the-dashboard). Source: PPAC, which allows free reproduction if the source is prominently acknowledged.
+- **On the dashboard** it is under [Oil and gas](#oil-and-gas-in-the-workbench). Source: PPAC, which allows free reproduction if the source is prominently acknowledged.
 
 After each run it makes these in `exports/ppac` in the data folder, and uploads them:
 
@@ -321,27 +321,26 @@ To read the copy on Hugging Face instead, so the archive does not have to be on 
 
 Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added, repeat the `uv pip install` line above first.
 
-- **Feeds:** every feed we collect, with search by name, category, source or company. Vahan is the first.
-- **Workbench:** one screen where every panel follows the sector, company, month and period you pick. Compare any two on one scale, and save views to come back to. **How to read this** explains each panel and lists the keys.
+- **Feeds:** every feed we collect, with its source, history, last collection and status. Search by name, category, source, table or company. One set in under another is shown inside it.
+- **Workbench:** one screen for every feed. The frame, the menu, Replay, saved views and export stay the same; the panels change with the feed. For Vahan they follow the sector, company, month and period you pick, and you can compare any two on one scale. For oil and gas they follow the table, item and period; see [below](#oil-and-gas-in-the-workbench). **How to read this** explains each panel and lists the keys.
 - **Market mix:** the source's exact names. The Workbench joins them into plain families.
 - **Replay:** move the slider to see only what was known at an earlier collection.
 - **What changed:** compares two collections, including late changes to finished months.
-- **Proof:** each number shows when we knew it and the fingerprint of its original file, and can check that file again.
-- **Export CSV:** every row carries its time and fingerprint.
-- **Oil and gas:** PPAC's figures and companies' own results, in a tab of its own. See [below](#oil-and-gas-on-the-dashboard).
-- **Strategy Analytics:** our gold paper trading on a Bybit demo account, in a tab of its own. See [below](#strategy-analytics).
+- **Proof:** for Vahan, each number shows when we knew it and the fingerprint of its original file, and can check that file again.
+- **Export CSV:** every row says when it was known. Vahan's also carry the fingerprint, and oil and gas the credit.
+- **Strategy Analytics:** our gold paper trading on a Bybit demo account. It is our results and not a feed, so it has a page of its own. See [below](#strategy-analytics).
 
 It only reads the archive and only answers on this PC. The page itself loads nothing from the internet, and the server contacts only Hugging Face, and only with `--hf-dataset` or `--gold-dataset`. It has no login, so do not put it on a network.
 
-### Oil and gas on the dashboard
+### Oil and gas in the Workbench
 
-It reads the JSON files the collector makes in `exports/ppac` and `exports/companies`, from the same archive as the rest of the dashboard. It has five views: an overview of the latest month that is over, every table with its history, companies' results beside PPAC's figures, promises and government statements, and past figures that PPAC changed.
+Pick **Oil and gas (PPAC)** under Feeds. It reads the JSON files the collector makes in `exports/ppac`, `exports/companies` and `exports/government`. **Workbench** shows any of PPAC's tables; **Company** shows companies' results beside PPAC's figures; **Promises and statements** and **What changed** do what they say. The company filings and government statements are feeds too, listed under it.
 
-- **It shows no links, file names or fingerprints**, and does not send them to the browser. `oil.py` names every field the page may have, so a new one in the files stays out. We keep the sources in the JSON and Excel files.
+- **It shows no links, file names or fingerprints**, and does not send them to the browser. `tables.py` names every field the page may have, so a new one in the files stays out. We keep the sources in the JSON and Excel files.
 - **Numbers are as printed.** Nothing is rounded, a missing month is a gap, and a blank is a dash. A company's crude processed is added up from its refineries, not taken from PPAC's company totals.
 - **Figures from scanned pages say `needs review`.**
 - **Promises and government statements show only once a person has approved them** with `python -m openbb_vahan.approve`. The page says how many wait. A web address inside a sentence is left out.
-- **Replay does not cover this tab.** Each number shows the day we first saw it, and its earlier value if it changed.
+- **Replay** shows each figure as it was known then. A figure from an old report counts as known from that report's own date.
 
 ### Strategy Analytics
 
@@ -362,15 +361,25 @@ Then add `--gold-dataset OWNER/NAME` to either command above.
 
 ### Adding a feed
 
-The collector and the page have nothing about Vahan in their code. To add another feed:
+**The rule: every feed is listed under Feeds and opens in the one Workbench. No feed gets a page, tab or menu of its own.** The tests fail if one does, or if a feed in `feeds.py` does not describe itself.
 
-1. Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. If its tables differ in unit or frequency, describe each in `measures`. With `describe`, it also gets JSON and Excel files. With `shown=False`, it is collected but not on the dashboard, and needs no page file. It can also set its own `time_limit`, `attempts` and `wait` in seconds; keep all the limits together under 100 minutes, because Windows stops the evening's task after two hours. The shared collector does the rest: time limit, retries, fingerprints, times, unfinished periods, records, upload and email.
-2. Put its wording, unit and breakdowns in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`.
-3. Add it to `FEEDS` in `feeds.py`, and its companies to `sector_map.csv`.
+1. **Collect it.** Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. If its tables differ in unit or frequency, describe each in `measures`. With `describe`, it also gets JSON and Excel files. It can also set its own `time_limit`, `attempts` and `wait` in seconds; keep all the limits together under 100 minutes, because Windows stops the evening's task after two hours. The shared collector does the rest: time limit, retries, fingerprints, times, unfinished periods, records, upload and email.
+2. **Describe it** in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`: its name, category, source, cadence and wording, and which kind of Workbench it needs:
+
+| Its data | In the page file | Example | Also needs |
+|---|---|---|---|
+| One number a month for each company, which adds up | `"workbench": "months"` | `vahan.json` | Its companies in `sector_map.csv` |
+| Many tables in different units, or prices and levels, which do not add up | `"workbench": "tables"` | `ppac.json` | `describe` in the feed, because it reads the JSON files |
+| Something that belongs beside another feed's figures | `"part_of": {"feed": ..., "view": ...}` | `companies.json` | The other feed to name it in `beside` or `quotes` |
+
+3. **Add it** to `FEEDS` in `feeds.py`. It is now in Feeds, the Workbench, Replay, Data health and Export.
+4. **Look at it** on localhost before the pull request: Feeds, the Workbench, and one step of Replay.
+
+If none of these kinds fits, add a kind instead of a page: a reader in `WORKBENCHES` (`dashboard.py`), and what it loads, its tools and its views in `KINDS` (`static/app.js`). The frame stays the same.
 
 The archive can hold whole numbers or decimals (`decimals=True`), by day, month or quarter (`frequency="D"`, `"M"` or `"Q"`). A number that would not be kept exactly is refused, and that table counts as failed. If the source says when it published a number, give that too, as `published_at` with a time zone.
 
-The dashboard shows only monthly amounts that add up, such as registrations or passengers. It lists a daily or quarterly feed but says it cannot show it yet. For prices, rates and levels, such as stock at the end of a month, set `additive=False`: they are collected and marked, and the dashboard says it cannot show them yet instead of adding them up wrongly. A dated event fits as a daily number.
+The `months` Workbench shows only monthly amounts that add up, such as registrations or passengers, and refuses anything else instead of adding it up wrongly. For prices, rates and levels, such as stock at the end of a month, set `additive=False` and use `tables`. A dated event fits as a daily number.
 
 ## Run the first dashboard
 

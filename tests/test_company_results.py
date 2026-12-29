@@ -86,6 +86,42 @@ def test_the_refining_margin_comes_from_the_notes():
                        "(April-June 2025: US$ 3.22 per barrel)."), {}),
     (date(2026, 4, 1), ("Average Gross Refining Margin for the period April-June 2026 is US$ 8.78 per barrel "
                        "(April-June 2023: US$ 3.22 per barrel)."), {}),
+    # The quarter can stand after the year so far. Of nine months and a quarter, only the quarter is kept.
+    (date(2022, 7, 1), ("Average Gross Refining Margin for the period April \u2013 Sep\u20192022 is US$ 14.58 per bbl (April \u2013 Sep\u20192021: "
+                       "US$ 5.75 per bbl) and for the period July - Sep\u20192022 is US$ 4.44 per bbl ( July \u2013 Sep\u20192021:US$ 5.83 per bbl)"),
+     {("H", date(2022, 4, 1)): "14.58", ("H", date(2021, 4, 1)): "5.75",
+      ("Q", date(2022, 7, 1)): "4.44", ("Q", date(2021, 7, 1)): "5.83"}),
+    (date(2022, 10, 1), ("Average Gross Refining Margin for the period April - Dec'2022 is US$ 11.70 per bbl (April - Dec'2021: US$ 6.28 "
+                        "per bbl) and for the period Oct - Dec'2022 is US$ 5.66 per bbl ( Oct- Dec'2021:US$ 7.25 per bbl)"),
+     {("Q", date(2022, 10, 1)): "5.66", ("Q", date(2021, 10, 1)): "7.25"}),
+    (date(2022, 1, 1), ("Average Gross Refining Margin for the period Quarter and year ended March 2022 is US$ 14.18 per bbl and US$ 8.85 per "
+                       "bbl respectively. (Jan - March 2021: US$ 6.40 per bbl, April - Mar '2021: US$ 7,14 per bbl)."),
+     {("Q", date(2022, 1, 1)): "14.18", ("Q", date(2021, 1, 1)): "6.40", ("A", date(2021, 4, 1)): "8.85", ("A", date(2020, 4, 1)): "7.14"}),
+    # Here the company printed 2021 for the year to March 2022, so that pair is left out.
+    (date(2023, 1, 1), ("Average Gross Refining Margin for the period Quarter and year ended March 2023 is US$ 12.48 per bbl and US$ 11.91 per "
+                       "bbl respectively. (Jan - March 2022: US$ 14.18 per bbl, April \u2013 Mar '2021: US$ 8.85 per bbl)."),
+     {("Q", date(2023, 1, 1)): "12.48", ("Q", date(2022, 1, 1)): "14.18"}),
+    (date(2015, 7, 1), ("Average Gross Refining Margin for the period April -September 2015 is US$ 5.99 / bbl (April -September 2014: "
+                       "US$ 2.11 /bbl)."), {("H", date(2015, 4, 1)): "5.99", ("H", date(2014, 4, 1)): "2.11"}),
+    (date(2015, 4, 1), ("Gross Refining Margin for the quarter April - June 2015 is US$ 10.09 /bbl (corresponding quarter of previous "
+                       "year US$ 1.88 / bbl), for the previous quarter January - March 2015 was US$ 5.85 / bbl"),
+     {("Q", date(2015, 4, 1)): "10.09", ("Q", date(2014, 4, 1)): "1.88"}),
+    (date(2016, 1, 1), "Average Gross Refining Margin for the financial year 2015-16 is US$ 5.27/bbl (2014-15: US$ 1.97/bbl).",
+     {("A", date(2015, 4, 1)): "5.27", ("A", date(2014, 4, 1)): "1.97"}),
+    (date(2017, 4, 1), ("Average Gross Refining Margin for the quarter ended June 2017 is US$ 3.81 per bbl (April- June'2016: US$ 8.02 per bbl)."),
+     {("Q", date(2017, 4, 1)): "3.81", ("Q", date(2016, 4, 1)): "8.02"}),
+    # A quarter against a whole year is no pair, and which of the two is meant is not for us to guess.
+    (date(2016, 4, 1), "Average Gross Refining Margin for the quarter ended June 2016 is US$ 8.02 per bbl (2015-16: US $ 10.09 per bbl)", {}),
+    (date(2018, 1, 1), ("Average Gross Refining Margin for the Year ended Mar 2018 is US$ 6.42 per bbl (Year ended Mar 2017: US $ 6.05 per bbl)"),
+     {("A", date(2017, 4, 1)): "6.42", ("A", date(2016, 4, 1)): "6.05"}),
+    (date(2018, 7, 1), "Average Gross Refining Margin for the April \u2013 Sep\u20192018 is US$ 5.98 per bbl (April \u2013 Sep\u20192017: US$ 5.67 per bbl)",
+     {("H", date(2018, 4, 1)): "5.98", ("H", date(2017, 4, 1)): "5.67"}),
+    # Brackets mean below zero.
+    (date(2020, 1, 1), "Average Gross Refining Margin for the period April \u2013 Mar\u20192020 is US$ (1.18) per bbl (April \u2013 Mar\u20192019: US$ 3.70 per bbl).",
+     {("A", date(2019, 4, 1)): "-1.18", ("A", date(2018, 4, 1)): "3.70"}),
+    (date(2017, 10, 1), "Average Gross Refining Margin for the nine months ended Dec 2017 is US$ 6.64 per bbl (Nine months ended Dec 2016: US $ 5.81 per bbl)", {}),
+    # The auditor's words about the note are not the note.
+    (date(2017, 4, 1), "Average Gross Refinery Margin stated in note no.4 to the statement which has been traced from the disclosures", {}),
     # So is a part of a note.
     (date(2026, 7, 1), ("Average Gross Refining Margin (GRM) for the period April-Sep 2026 is US$ 7.10 per bbl (April-Sep 2025: "
                        "US$ 5.00 per bbl). GRM for the period Q1 2026-27 is US$ 6.20 per bbl (Q2 2025-26: US$ 4.00 per bbl)"),

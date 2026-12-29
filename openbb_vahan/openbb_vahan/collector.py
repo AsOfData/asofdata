@@ -229,6 +229,8 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
             said["drafts"] = [as_record(draft) for draft in reading.drafts]
         if reading.decision:
             said["decision"] = reading.decision
+        if reading.again:
+            said["read_again"] = True
     except Exception as e:  # one table's surprise must not cost us the others
         if disk_problems:
             raise  # trying again won't help

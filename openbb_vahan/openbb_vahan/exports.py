@@ -70,11 +70,11 @@ def records_of(root: Path, source: str) -> list[Record]:
 
 
 def _with_new_files(records: list[Record]) -> Iterator[Record]:
-    """The saved tables, without those made from the same original file as the one before."""
+    """The saved tables, without those made from the same original file as the one before, unless it was read again."""
     last: dict[tuple[str, int], str] = {}
     for record in records:
         table = record["dimension"], record["year"]
-        if record["error"] is None and last.get(table) != record["sha256"]:
+        if record["error"] is None and (last.get(table) != record["sha256"] or record.get("read_again")):
             last[table] = record["sha256"]
             yield record
 
@@ -95,7 +95,7 @@ def _in_order_known(records: list[Record]) -> list[Record]:
     return [place[-1] for place in sorted(places, key=lambda place: place[:-1])]
 
 
-def _rows(root: Path, record: Record) -> list[dict[str, Any]]:
+def rows_of(root: Path, record: Record) -> list[dict[str, Any]]:
     """One saved table, once we know it came from the file its record names."""
     month, snapshot = f"{record['known_at']:%Y-%m}", record["snapshot_id"]
     path = root / table_name(record["source"], month, snapshot)
@@ -331,6 +331,10 @@ def _source_rows(feed: Feed, records: list[Record]) -> list[Row]:
     """The current version of each table."""
     first: dict[tuple[str, int], Record] = {(r["dimension"], r["year"]): r for r in _with_new_files(records)}
     last = {(r["dimension"], r["year"]): r["known_at"] for r in records if r["error"] is None}
+    seen: dict[tuple[str, int, str], datetime] = {}
+    for r in records:
+        if r["error"] is None:
+            seen.setdefault((r["dimension"], r["year"], r["sha256"]), r["known_at"])  # a file read again is not a new one
     old: Record = {}
     return [{
         "Table": table, "Financial year": None if year > 2100 else f"{year}-{(year + 1) % 100:02}",
@@ -338,7 +342,7 @@ def _source_rows(feed: Feed, records: list[Record]) -> list[Row]:
         "Date in file name (IST)": _maybe_time(record.get("recovered", old).get("uploaded_at")),
         "Needs review": "; ".join(record.get("needs_review", [])) or None, "What it is": feed.measure(table).metric,
         "Credit": f"Source: {feed.name}. Compiled by AsOfData.", "Status": record.get("source_status"),
-        "First seen (IST)": _time(record["known_at"]), "Last checked (IST)": _time(last[table, year]),
+        "First seen (IST)": _time(seen[table, year, record["sha256"]]), "Last checked (IST)": _time(last[table, year]),
         "Source changed on": _day(record.get("source_modified")), "Source link": record["source_url"],
         "Fingerprint of the original": record["sha256"],
     } for (table, year), record in sorted(first.items())]
@@ -556,7 +560,7 @@ def _read(root: Path, feed: Feed) -> _Read:
     records = records_of(root, feed.id)
     versions, ours = _Versions(feed), _Versions(feed)
     for record in _in_order_known(list(_with_new_files(records))):
-        rows = _rows(root, record)
+        rows = rows_of(root, record)
         versions.add(record, rows, feed.describe)
         if not _is_recovered(record):
             ours.add(record, rows, feed.describe)

@@ -44,7 +44,6 @@ TOTAL_TAX = "totaltaxexpense"
 ALIKE = 0.8  # how much of a label must be there, because letters in pictures are sometimes misread
 CENT = Decimal("0.02")  # what a sum may be off by, because the company rounded each part
 LONGEST_WAIT = 100  # days after a quarter in which a company must publish its results, with some to spare
-SO_FAR = {"jun": ("Q", 0), "sep": ("H", 0), "mar": ("A", 1)}  # the year so far, and whether it began the year before
 WIDTH = 1000.0  # every page is measured as if it were this wide
 LINE = 6.0  # how far apart two words on one line can be, up and down
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -389,27 +388,60 @@ def _check(values: dict[str, Decimal | None], period: Period) -> None:
         raise _Unclear(f"profit from {period[1]:%Y-%m} is not the profit before tax less tax")
 
 
-def margins(text: str, quarter: date) -> dict[Period, Decimal]:
-    """The refining margins that a note states, for the year so far and for the quarter."""
-    words = re.sub("['\u2018\u2019*]", "", _squeeze(text))
-    amount = r"us[$s]{1,2}(\d+\.\d+)perb(?:bl|arrel)"
-    found: dict[Period, Decimal] = {}
-    so_far = r"april-(jun|sep|mar|dec)[a-z]*(20\d\d)"
-    if match := re.search(rf"averagegrossrefiningmargin(?:\(grm\))?fortheperiod{so_far}is{amount}\({so_far}:{amount}", words):
-        about = date(int(match[2]), MONTHS.index(match[1]) + 1, 1)
-        if about != _add_months(quarter, 2) or (match[4], int(match[5])) != (match[1], int(match[2]) - 1):
-            return {}
-        for month, year, value in (match.groups()[:3], match.groups()[3:]):
-            if kind := SO_FAR.get(month):
-                found[kind[0], date(int(year) - kind[1], 4, 1)] = Decimal(value)
+_MONTH = "|".join(MONTHS)
+_AMOUNT = r"us[$s]{1,2}(\(?\d+[.,]\d\d?\)?)(?:per|/)b(?:bl|arrel)"
+_PERIOD = (rf"(?:(?:period|quarter)?(?P<first>{_MONTH})[a-z]*-(?P<last>{_MONTH})[a-z]*(?P<year>20\d\d)"
+           rf"|(?P<span>quarter|year)ended(?P<month>{_MONTH})[a-z]*(?P<end>20\d\d)"
+           r"|(?:financialyear)?(?P<fy>20\d\d)-\d\d|(?:period)?q(?P<number>[1-4])(?P<qy>20\d\d)-\d\d)")
+
+
+def _margin_period(words: str) -> Period | None:
+    """The quarter, half year or year that a note names. Nine months are not a period we keep."""
+    if not (named := re.fullmatch(_PERIOD, words)):
+        return None
+    if named["fy"]:
+        return "A", date(int(named["fy"]), 4, 1)
+    if named["qy"]:
+        return "Q", _add_months(date(int(named["qy"]), 4, 1), 3 * (int(named["number"]) - 1))
+    end = date(int(named["year"] or named["end"]), MONTHS.index(named["last"] or named["month"]) + 1, 1)
+    if named["span"]:
+        length = {"quarter": 3, "year": 12}[named["span"]]
     else:
+        length = (end.month - MONTHS.index(named["first"]) - 1) % 12 + 1
+    kind = {3: "Q", 6: "H", 12: "A"}.get(length)
+    start = _add_months(end, 1 - length)
+    fits = start.month == 4 or (kind == "Q" and start.month % 3 == 1)
+    return (kind, start) if kind and fits else None
+
+
+def margins(text: str, quarter: date) -> dict[Period, Decimal]:
+    """The refining margins that a note states. Each counts only as a pair: a period that ends with this quarter, and the
+    same one a year before. In another pair the company, or we, could have the wrong period."""
+    words = re.sub("['\u2018\u2019*]", "", _squeeze(re.sub("[\u00ad\ufffe]", "-", text)))
+    if not (note := re.search(r"grossrefin(?:ing|ery)margin(?:\(grm\))?(for.{0,400})", words)):
         return {}
-    if match := re.search(rf"grmfortheperiodq([1-4])(20\d\d)-\d\dis{amount}\(q([1-4])(20\d\d)-\d\d:{amount}", words):
-        noted = {_add_months(date(int(year), 4, 1), 3 * (int(number) - 1)): Decimal(value)
-                 for number, year, value in (match.groups()[:3], match.groups()[3:])}
-        if list(noted) == [quarter, _add_months(quarter, -12)]:
-            found |= {("Q", start): value for start, value in noted.items()}
+    pairs = []
+    for named, value, before, old in re.findall(rf"for(?:the)?([^:(]{{6,45}}?)is{_AMOUNT}\(([^:(]{{6,45}}?):?{_AMOUNT}", note[1]):
+        about = _margin_period(named)
+        same = "correspondingquarterofpreviousyear" == before and about is not None and about[0] == "Q"
+        pairs.append((about, value, (about[0], _add_months(about[1], -12)) if same and about else _margin_period(before), old))
+    both = re.search(rf"for(?:the)?(?:period)?quarterandyearended([a-z]+20\d\d)is{_AMOUNT}and{_AMOUNT}respectively\.?"
+                     rf"\(([^:(]+):{_AMOUNT},([^:(]+):{_AMOUNT}", note[1])
+    if both:
+        pairs += [(_margin_period(f"quarterended{both[1]}"), both[2], _margin_period(both[4]), both[5]),
+                  (_margin_period(f"yearended{both[1]}"), both[3], _margin_period(both[6]), both[7])]
+    found: dict[Period, Decimal] = {}
+    for period, value, earlier, old in pairs:
+        if period is None or earlier != (period[0], _add_months(period[1], -12)):
+            continue
+        if _add_months(period[1], {"Q": 0, "H": 3, "A": 9}[period[0]]) == quarter:
+            found |= {period: _amount(value), earlier: _amount(old)}
     return found
+
+
+def _amount(text: str) -> Decimal:
+    value = Decimal(text.strip("()").replace(",", "."))
+    return -value if text.startswith("(") else value
 
 
 def _dates(text: str, before: str = "") -> list[date]:

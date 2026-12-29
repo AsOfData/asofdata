@@ -256,11 +256,19 @@ def _fetch(name: str, number: int, keep: Keep) -> Reading:
     return replace(reading, address=file.address)
 
 
+def _reread(name: str, number: int, content: bytes) -> Reading:
+    """A saved results file again. Its number begins with the year and month in which its quarter began."""
+    if name not in COMPANIES:
+        raise ValueError(f"{name}: only results can be read again")
+    quarter = date(number // 1000000, number // 10000 % 100, 1)
+    return read_results(name, quarter, content, refiner=COMPANIES[name].refiner)
+
+
 FILINGS = Feed(
     id="companies", name="Company filings", url="https://www.cpcl.co.in", metric="results", unit="see each row",
     main="CPCL", tables=_tables, fetch=_fetch, links=dict, page=load_page("companies"), decimals=True, frequency="Q",
     measures={code: Measure("results as filed", "see each row", frequency="Q", url=company.results)
               for code, company in COMPANIES.items()},
     sells={code: company.sells for code, company in COMPANIES.items() if company.sells},
-    attempts=2, history=_everything, once=True, describe=describe, workbook=False,
+    attempts=2, history=_everything, reread=_reread, once=True, describe=describe, workbook=False,
 )

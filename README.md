@@ -205,6 +205,13 @@ The `companies` feed saves what oil and gas companies file on their own sites, a
 - **A site that refuses us is left alone** for the rest of the run, and the other companies go on.
 - **`known_on_basis` is `from filing date`**: the date on the company's letter to the exchange, or the day the results were signed. `first_seen_at` is when we downloaded it.
 - **Sales volumes are not collected.**
+- **A saved filing can be read again** once the reader has learned something, without asking the company's site. Give how its table's name and number begin, such as the company, and the year and month in which the quarter began:
+
+  ```powershell
+  .venv\Scripts\python.exe -m openbb_vahan.reread --data-dir D:\asofdata-archive --feed companies "CPCL 202207"
+  ```
+
+  It may only add figures. If a figure we have would be lost or changed, nothing is saved and it says so, because one of the two readings must be wrong. A figure it adds is known from the filing's date, and first seen on the day of the new reading.
 
 Its JSON files are in `exports/companies`. In `ppac.xlsx`:
 

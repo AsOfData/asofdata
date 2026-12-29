@@ -3,7 +3,7 @@
 [tool.ruff]
 target-version = "py311"
 line-length = 110
-src = ["openbb_vahan", "tests"]
+src = ["openbb_vahan", "tests", "lab"]
 
 [tool.ruff.lint]
 extend-select = ["B", "I", "UP"]

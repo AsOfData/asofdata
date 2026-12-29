@@ -1,0 +1,47 @@
+# AsOfData lab
+
+A page on your own PC for testing ideas on our data and Indian share prices, with [Microsoft Qlib](https://github.com/microsoft/qlib). Ask in plain English, or fill in the form.
+
+- **Claude** turns the question into the settings of a test. It never works out a result.
+- **Qlib** runs the test, and trains the models.
+- Only this PC can open the page, because it has no login.
+
+## Set up
+
+You need Python 3.11, [uv](https://docs.astral.sh/uv/getting-started/installation/), and this repo. In the `lab` folder (Windows PowerShell):
+
+```powershell
+uv venv --python 3.11
+uv pip install --require-hashes -r requirements.txt
+```
+
+**Data.** It is not in git. Put these in place first:
+
+| What | Where | How to get it |
+|---|---|---|
+| Daily prices | `data/prices` | Copy the folder from a teammate, or run `get_prices.py PATH_TO_FYERS_LOGIN_FILE` (about 100 minutes; it can be stopped and started again) |
+| Vahan, 2015 to 2024 | `data/vahan` | Copy the folder, or run `fetch_vahan.py` once |
+| Vahan, this year and last | `D:\asofdata-archive` | The daily collector makes it. If yours is elsewhere, set `ASOFDATA_ARCHIVE` to that folder |
+
+**The assistant** needs a Claude Console account with credit, which is separate from claude.ai. Sign in with `ant auth login` (or set `ANTHROPIC_API_KEY`; ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart). Never put a key in a file here. Without it, the form still works. Questions are sent to Anthropic.
+
+## Run
+
+```powershell
+.venv\Scripts\python.exe serve.py        # then open http://127.0.0.1:7400
+.venv\Scripts\python.exe run_models.py   # trains the models; restart is not needed, reload the page
+.venv\Scripts\python.exe -m pytest tests    # tests: made-up data, no network, no key
+```
+
+Close the page's program before training, if the PC has less than 16 GB of memory.
+
+## Add a signal
+
+Everything that gives a column for each day and share is a `Plugin` (`lab/plugins.py`). Write one, add it to the list in `lab/real.py`, and it is on the page and known to the assistant. Check it with `uses_no_future`, which finds a signal that looks ahead.
+
+## Keep in mind
+
+- Past Vahan months are today's revised numbers, not what was known then.
+- Only shares that still trade are here, and prices leave out dividends.
+- Trying many ideas finds some that look good by luck. The page counts how many you tried.
+- Nothing here is advice to buy or sell.

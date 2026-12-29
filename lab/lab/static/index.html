@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AsOfData lab</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><h1>AsOfData lab</h1><p>Test an idea on our data and Indian share prices, with Qlib. Runs on this PC only.</p></header>
+<main>
+<section aria-labelledby="idea-title">
+  <h2 id="idea-title">Test an idea</h2>
+  <form id="ask">
+    <label class="question">Ask in your own words
+      <input name="question" maxlength="500" required autocomplete="off" placeholder="Do vehicle makers with fast growing registrations do better?"></label>
+    <button>Ask</button>
+  </form>
+  <p class="quiet">Claude reads the question and fills in the form below. Qlib runs the test on real data. The question is sent to Anthropic, so leave out anything private.</p>
+  <div id="read" role="status" hidden></div>
+  <form id="idea">
+    <label>Hold the shares with the
+      <select name="best"><option value="high">highest</option><option value="low">lowest</option></select></label>
+    <label class="wide">Signal <select name="signal"></select></label>
+    <label>How many shares <input name="hold" type="number" min="1" max="50" value="3" required></label>
+    <label>Cost of each trade, % <input name="cost" type="number" min="0" max="5" step="0.05" value="0.2" required></label>
+    <label>From <input name="start" type="date" value="2017-04-03" required></label>
+    <label>To <input name="end" type="date" required></label>
+    <button>Run the test</button>
+  </form>
+  <p id="about" class="quiet"></p>
+  <p id="state" role="status"></p>
+  <div id="result" hidden></div>
+</section>
+<section aria-labelledby="models-title">
+  <h2 id="models-title">Does our data help Qlib's models?</h2>
+  <div id="models"></div>
+</section>
+<section aria-labelledby="mind-title">
+  <h2 id="mind-title">Keep in mind</h2>
+  <ul>
+    <li><strong>Past Vahan months are today's revised numbers</strong>, not what was known then. Each month is used only after the 10th of the next one.</li>
+    <li><strong>Only shares that still trade today are here.</strong> Those that failed or were delisted are missing, so every result looks better than real life would have been. Compare with "all in equal parts", which has the same flaw.</li>
+    <li><strong>Prices leave out dividends</strong>, for the shares and for NIFTY 50.</li>
+    <li><strong>A test is not a promise,</strong> and nothing here is advice to buy or sell.</li>
+  </ul>
+  <p class="quiet">Sources: Vahan (Ministry of Road Transport &amp; Highways), Fyers prices. Tests by Microsoft Qlib.</p>
+</section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -71,6 +71,36 @@ jobs:
       - name: Check the vahan command is registered
         run: python ci/check_plugin.py
 
+  # The test lab has its own packages, because Qlib needs older ones than the plugin.
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: lab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: lab/requirements.txt
+      - name: Install the lab
+        run: |
+          pip install --require-hashes -r requirements.txt
+          pip check
+      - name: Tests
+        run: python -m pytest tests
+      - name: Install the pinned tools
+        run: pip install "$(grep '^mypy==' ../ci/requirements.in)" "$(grep '^bandit==' ../ci/requirements.in)"
+      - name: Type check
+        run: mypy --config-file ../pyproject.toml --ignore-missing-imports lab
+      - name: Security scan
+        run: bandit -q -r lab *.py
+
   data-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -112,7 +142,7 @@ jobs:
   ready-to-merge:
     # always() makes this run, and fail, when a job above failed, was cancelled or was skipped.
     if: always()
-    needs: [lint, test, data-checks, repo-checks]
+    needs: [lint, test, lab, data-checks, repo-checks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -120,5 +150,5 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "lint, test, data-checks, repo-checks: $RESULTS"
-          [ "$RESULTS" = "success success success success" ]
+          echo "lint, test, lab, data-checks, repo-checks: $RESULTS"
+          [ "$RESULTS" = "success success success success success" ]

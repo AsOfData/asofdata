@@ -1,0 +1,16 @@
+# What the lab needs. After changing it, rebuild the lock from the lab folder:
+#   uv pip compile requirements.in --universal --python-version 3.11.5 --generate-hashes -o requirements.txt
+anthropic==2.25.0
+beautifulsoup4
+fastapi
+httpx
+httpx2
+mlflow<3.13  # newer ones do not work with this Qlib
+openpyxl
+pandas>=2.2,<3  # Qlib does not work with pandas 3
+pyarrow
+pyqlib==0.9.7
+pytest
+requests
+uvicorn
+xlrd

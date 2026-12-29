@@ -1,0 +1,37 @@
+"""Our real data, and the plug-ins that are switched on."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import pandas as pd
+
+from lab.average import average_distance
+from lab.plugins import Plugin
+from lab.results import load_prices, load_vahan
+from lab.vahan import registrations
+
+HERE = Path(__file__).resolve().parent.parent
+DATA = HERE / "data"
+RESULTS = HERE / "results"
+ARCHIVE = Path(os.environ.get("ASOFDATA_ARCHIVE", "D:/asofdata-archive"))  # the daily collector's data folder
+MAKERS = HERE.parent / "openbb_vahan" / "openbb_vahan" / "maker_map.csv"
+
+
+def prices() -> pd.DataFrame:
+    """Every share that has been downloaded so far."""
+    return load_prices(DATA / "prices", sorted(p.stem for p in (DATA / "prices").glob("[!_]*.parquet")))
+
+
+def nifty() -> pd.Series:
+    return pd.read_parquet(DATA / "prices" / "_NIFTY50.parquet").set_index("date")["close"]
+
+
+def vahan() -> Plugin:
+    return registrations(load_vahan(DATA / "vahan", ARCHIVE), pd.read_csv(MAKERS, dtype=str, keep_default_na=False))
+
+
+def plugins() -> list[Plugin]:
+    """To add or remove one, change only this list."""
+    return [vahan(), average_distance(200)]

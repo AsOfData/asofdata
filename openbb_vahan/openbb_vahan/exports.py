@@ -36,6 +36,8 @@ from openbb_vahan.record_index import saved_records
 
 FROM_FILE_NAME = "from file name"
 NEEDS_REVIEW, CONFIRMED = "needs review", "confirmed by a later filing"
+# How a figure from a scan was checked: somebody compared it with the page, or the collector found that it agrees.
+CHECKED, AGREES, ADDS_UP = "checked against the filing", "checked: another filing agrees", "checked: sums agree"
 MONTHS_OF = {"quarter": 3, "half year": 6}
 COLUMNS = ["entity", "unit", "frequency", "period_start", "value", "source_hash"]
 OUR_DOWNLOAD = "our download"
@@ -202,8 +204,10 @@ class _Versions:
         seen = record["known_at"].isoformat()
         scanned = about["source_item"] in record.get("from_scans", [])
         if versions and before == value:
-            if versions[-1]["status"] == NEEDS_REVIEW and not scanned:
+            if versions[-1]["status"] in (NEEDS_REVIEW, AGREES) and not scanned:
                 versions[-1]["status"] = CONFIRMED
+            elif versions[-1]["status"] == NEEDS_REVIEW and versions[-1]["raw_sha256"] != record["sha256"]:
+                versions[-1]["status"] = AGREES
             if not old and record["known_at"] < datetime.fromisoformat(versions[-1]["first_seen_at"]):
                 versions[-1]["first_seen_at"] = seen  # we had it before we saw it in an old report
             return
@@ -427,6 +431,29 @@ def _quarters_add_up(year: Entry, held: dict[tuple[str, str, str, str], Entry]) 
     return "yes" if abs(added - exactly(year["value"])) <= off else f"no, they make {plain(added)}"
 
 
+def _check_scans(entries: list[Entry], checks: set[tuple[Any, ...]]) -> None:
+    """Say how figures from scans were checked. One that nothing backs still needs review."""
+    held = {(e["dataset"], e["item"], e["unit"], e["period"]): e for e in latest_versions(entries) if e["value"] is not None}
+    for whole in held.values():
+        if whole["period_type"] not in ("half year", "financial year") or whole["dataset"] == "refining_margin":
+            continue  # a margin is an average, which does not add up
+        year = _first_day(whole).year
+        first, second, third, fourth = (_period("Q", date(year + (month > 12), (month - 1) % 12 + 1, 1))[1] for month in (4, 7, 10, 13))
+        half = _period("H", date(year, 4, 1))[1]
+        ways = [[first, second]] if whole["period_type"] == "half year" else [[first, second, third, fourth], [half, third, fourth]]
+        for names in ways:
+            parts = [held.get((whole["dataset"], whole["item"], whole["unit"], name)) for name in names]
+            found = [part for part in parts if part]
+            # To the last digit: a small difference can be the company's rounding, but also a digit read wrongly.
+            if len(found) == len(names) and sum((exactly(part["value"]) for part in found), Decimal(0)) == exactly(whole["value"]):
+                for entry in (whole, *found):
+                    if entry["status"] == NEEDS_REVIEW:
+                        entry["status"] = ADDS_UP
+    for entry in entries:
+        if entry["status"] in (NEEDS_REVIEW, AGREES, ADDS_UP) and drafts.figure_key(entry) in checks:
+            entry["status"] = CHECKED
+
+
 def result_rows(entries: list[Entry]) -> list[Row]:
     """Each company's latest figures, from its own filings."""
     latest = latest_versions(entries)
@@ -560,9 +587,17 @@ def _read(root: Path, feed: Feed) -> _Read:
         versions.add(record, rows, feed.describe)
         if not _is_recovered(record):
             ours.add(record, rows, feed.describe)
-    decisions = drafts.decisions_in(records if feed.id == drafts.DECIDED_IN else records_of(root, drafts.DECIDED_IN))
+    decided = records if feed.id == drafts.DECIDED_IN else records_of(root, drafts.DECIDED_IN)
+    decisions = drafts.decisions_in(decided)
     day = max((record["known_at"].astimezone(IST).date() for record in records), default=date.min)
-    return _Read(records, versions.entries(), ours.entries(), versions.recovered, drafts.entries(records, decisions, day))
+    entries = versions.entries()
+    _check_scans(entries, drafts.checks_in(decided))
+    return _Read(records, entries, ours.entries(), versions.recovered, drafts.entries(records, decisions, day))
+
+
+def unchecked(root: Path, feed: Feed) -> list[Entry]:
+    """The latest figures from scans that nothing backs yet."""
+    return [entry for entry in latest_versions(_read(root, feed).entries) if entry["status"] == NEEDS_REVIEW]
 
 
 def export(root: Path, feed: Feed) -> Summary:

@@ -29,17 +29,17 @@ const KEYS = 'Keys: ← → change the month. 1, 3 and F pick one month, three m
 const points = (value, digits = 1) => (value == null ? '–' : `${value > 0 ? '+' : ''}${(value * 100).toFixed(digits)} pts`)
 // Only some feeds move with a festival.
 const festival = (month, period) => (feed.festival ? festivalNote(month, period) : null)
-const cell = (label, value, small) => h('div', { class: 'cell' }, h('small', {}, label), h('strong', {}, value), small && h('span', {}, small))
+export const cell = (label, value, small) => h('div', { class: 'cell' }, h('small', {}, label), h('strong', {}, value), small && h('span', {}, small))
 
 export const twoYears = (months, pick) => yearLines(months, pick).map((line, i, lines) => ({
   ...line, color: i === lines.length - 1 ? 'var(--accent)' : 'var(--last-year)', area: i === lines.length - 1,
 }))
 
 // Makes panels that can be widened and can explain themselves.
-const boxes = ({ wide, onwide, help }) => (title, area, side, ...content) => h('section', { class: `box ${area} ${wide === area ? 'wide' : ''}` },
+export const boxes = ({ wide, onwide, help }, texts) => (title, area, side, ...content) => h('section', { class: `box ${area} ${wide === area ? 'wide' : ''}` },
   h('div', { class: 'box-head' }, h('h2', {}, title), ...[side].flat(),
     h('button', { type: 'button', class: 'widen', 'aria-pressed': String(wide === area), title: wide === area ? 'Back to normal size' : 'Widen this panel', 'aria-label': `Widen ${area}`, onclick: () => onwide(wide === area ? '' : area) }, '⤢')),
-  help && h('p', { class: 'how' }, HELP[area]), h('div', { class: 'box-body' }, ...content))
+  help && h('p', { class: 'how' }, texts[area.split(' ')[0]]), h('div', { class: 'box-body' }, ...content))
 
 function seriesOf(overview, key) {
   const sector = overview.sectors.find((s) => s.name === key)
@@ -247,7 +247,7 @@ export function drawDesk({ overview, page, sector, symbol, watch, mixes, moved, 
   const share = own.value == null || !total.value ? null : own.value / total.value
   const now = { ...own, name, share, share_gained: share == null || own.before == null || !total.before ? null : share - own.before / total.before }
   const family = headlineFamily(mixes, month, period)
-  const box = boxes(actions)
+  const box = boxes(actions, HELP)
   return [
     h('div', { class: 'headlines' }, headlines({ name, total, companies: all }, family, feed).map((line) => (line.symbol
       ? h('button', { type: 'button', onclick: () => onpick(line.symbol) }, line.text) : h('span', {}, line.text)))),

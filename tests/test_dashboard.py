@@ -1,6 +1,7 @@
 """The local web server behind the sector dashboard, over real HTTP on this PC."""
 
 import mimetypes
+import re
 
 import pytest
 
@@ -63,7 +64,9 @@ def test_each_view_has_its_data(site, path, params, check):
 
 
 def test_feed_list_describes_each_feed_and_what_it_holds(site):
-    vahan, flights = site("/api/feeds").json()
+    feeds = {feed["id"]: feed for feed in site("/api/feeds").json()}
+    vahan, flights = feeds["vahan"], feeds["flights"]
+    assert set(feeds) == {*FEEDS, "flights"}
     assert (vahan["id"], vahan["name"], vahan["status"]["collections"]) == ("vahan", "Vehicle registrations", 2)
     assert (flights["id"], flights["status"]["collections"]) == ("flights", 1)
 
@@ -71,7 +74,8 @@ def test_feed_list_describes_each_feed_and_what_it_holds(site):
 def test_a_damaged_feed_does_not_hide_the_others(site, root):
     for path in root.glob("table/source=flights/**/*.parquet"):
         path.unlink()
-    vahan, flights = site("/api/feeds").json()
+    feeds = {feed["id"]: feed for feed in site("/api/feeds").json()}
+    vahan, flights = feeds["vahan"], feeds["flights"]
     assert (vahan["status"]["collections"], vahan["problem"]) == (2, None)
     assert flights["status"] is None
     assert "missing from the archive" in flights["problem"]
@@ -121,7 +125,7 @@ def test_damaged_archive_is_reported(site, root):
 
 @pytest.mark.parametrize(
     ("path", "kind"), [("/", "text/html"), ("/app.js", "javascript"), ("/charts.js", "javascript"), ("/dom.js", "javascript"),
-                       ("/logic.js", "javascript"),
+                       ("/logic.js", "javascript"), ("/tables.js", "javascript"), ("/figures.js", "javascript"),
                        ("/desk.js", "javascript"), ("/pieces.js", "javascript"), ("/feed.js", "javascript"),
                        ("/style.css", "text/css"),
                        ("/strategy/", "text/html"), ("/strategy/app.js", "javascript"), ("/strategy/pages.js", "javascript"),
@@ -138,6 +142,14 @@ def test_strategy_analytics_has_a_tab(site):
     assert 'href="strategy/"' in tabs
     assert "Strategy Analytics" in tabs
     assert "<title>Strategy Analytics</title>" in site("/strategy/").text
+
+
+def test_no_feed_has_a_page_of_its_own(site):
+    """Feeds are listed under Feeds and open in the one Workbench. Strategy Analytics is our results, not a feed."""
+    assert {path.name for path in dashboard.STATIC.iterdir() if path.is_dir()} == {"strategy"}
+    links = re.findall(r'<a href="([^"]+)"', site("/").text.split('<nav id="tabs"')[1].split("</nav>")[0])
+    assert links == ["strategy/"]
+    assert site("/oil/").status_code == 404
 
 
 def test_scripts_run_even_if_windows_calls_them_plain_text(root, monkeypatch):

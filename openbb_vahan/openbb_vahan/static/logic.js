@@ -68,9 +68,10 @@ export function sortCompanies(companies, key) {
   return [...companies].sort(order)
 }
 
-export function runStatus({ saved, failures, missing }) {
+// tried: how many tables there were, from a feed that tells its failures in fewer lines.
+export function runStatus({ saved, tried, failures, missing }) {
   const problems = [...failures, ...missing.map((table) => `${table}: not collected`)]
-  return { ok: problems.length === 0, text: `${saved} of ${saved + problems.length} tables`, problems }
+  return { ok: problems.length === 0, text: `${saved} of ${tried ?? saved + problems.length} tables`, problems }
 }
 
 // ---- Workbench ----------------------------------------------------------------------------------
@@ -303,12 +304,18 @@ export function indexed(all) {
 
 // ---- Many feeds ---------------------------------------------------------------------------------
 
-// Feeds whose name, category, source or companies hold every word typed.
+// Feeds in the order given, each followed by those that are shown inside it.
+export function feedOrder(feeds) {
+  const parent = (feed) => feeds.find((f) => f.id === feed.part_of?.feed)
+  return feeds.filter((feed) => !parent(feed)).flatMap((feed) => [feed, ...feeds.filter((f) => parent(f) === feed)])
+}
+
+// Feeds whose name, category, source, tables or companies hold every word typed.
 export function searchFeeds(feeds, words) {
   const wanted = words.toLowerCase().split(/\s+/).filter(Boolean)
   return feeds.filter((feed) => {
     const companies = (feed.status?.companies ?? []).flatMap((company) => [company.symbol, company.name])
-    const text = [feed.name, feed.category, feed.source, feed.about, ...companies].join(' ').toLowerCase()
+    const text = [feed.name, feed.category, feed.source, feed.about, ...Object.values(feed.tables ?? {}), ...companies].join(' ').toLowerCase()
     return wanted.every((word) => text.includes(word))
   })
 }

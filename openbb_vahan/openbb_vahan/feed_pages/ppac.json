@@ -1,0 +1,51 @@
+{
+  "workbench": "tables",
+  "name": "Oil and gas (PPAC)",
+  "category": "Energy",
+  "source": "Petroleum Planning & Analysis Cell (PPAC), Ministry of Petroleum and Natural Gas",
+  "source_short": "PPAC, public",
+  "cadence": "Monthly tables, collected daily",
+  "about": "Fuel used, crude processed, prices, output, imports and exports.",
+  "credit": "Source: PPAC, company filings. Compiled by AsOfData.",
+  "caution": "Source figures are shown as printed, never rounded. Growth, differences and company totals are worked out from them. A dash means the source gives no figure; it is not zero.",
+  "tables": {
+    "fuel_use": "Fuel used in India",
+    "crude_processed": "Crude oil processed, by refinery",
+    "fuel_produced": "Fuel produced",
+    "crude_produced": "Crude oil produced",
+    "crude_price": "Crude oil price, Indian basket",
+    "gas_produced": "Natural gas produced",
+    "gas_use": "Natural gas used, by sector",
+    "lng_imports": "LNG imports",
+    "lpg_use": "Cooking gas (LPG) used",
+    "trade_quantity": "Imports and exports, quantity",
+    "trade_value": "Imports and exports, value",
+    "fuel_outlets": "Fuel outlets, by state",
+    "refinery_capacity": "Refining capacity"
+  },
+  "headlines": [
+    { "title": "Fuel used in India", "table": "fuel_use", "item": "TOTAL", "unit": "thousand tonnes" },
+    { "title": "Crude oil processed", "table": "crude_processed", "item": "GRAND TOTAL", "unit": "thousand tonnes" },
+    { "title": "Crude oil price, Indian basket", "table": "crude_price", "item": "Indian basket", "unit": "US dollars a barrel" },
+    { "title": "Crude oil produced", "table": "crude_produced", "item": "Total ( Crude oil + Condensate)", "unit": "million tonnes" },
+    { "title": "Natural gas produced, net", "table": "gas_produced", "item": "Net production: Total (A+B), incl. CBM", "unit": "million standard cubic metres" },
+    { "title": "LNG imports", "table": "lng_imports", "item": "LNG imports", "unit": "million tonnes" }
+  ],
+  "by_company": {
+    "crude_processed": "Added up from each company’s refineries. Joint ventures (HMEL, HRRL, NRL) are separate."
+  },
+  "beside_title": "PPAC’s figure beside the company’s own: crude oil processed",
+  "items": {
+    "HSD": "Diesel", "MS": "Petrol", "ATF": "Jet fuel", "SKO": "Kerosene", "LDO": "Light diesel oil", "FO": "Fuel oil", "RLNG": "imported gas", "CGD": "City gas"
+  },
+  "companies": {
+    "IOCL": { "symbol": "IOC", "name": "Indian Oil Corporation Limited" },
+    "BPCL": { "symbol": "BPCL", "name": "Bharat Petroleum Corporation Limited" },
+    "HPCL": { "symbol": "HINDPETRO", "name": "Hindustan Petroleum Corporation Limited" },
+    "RIL": { "symbol": "RELIANCE", "name": "Reliance Industries Limited" },
+    "CPCL": { "symbol": "CHENNPETRO", "name": "Chennai Petroleum Corporation Limited" },
+    "MRPL": { "symbol": "MRPL", "name": "Mangalore Refinery and Petrochemicals Limited" },
+    "ONGC": { "symbol": "ONGC", "name": "Oil & Natural Gas Corporation Limited" },
+    "OIL": { "symbol": "OIL", "name": "Oil India Limited" }
+  }
+}

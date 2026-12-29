@@ -15,7 +15,15 @@ uv venv --python 3.11
 uv pip install --require-hashes -r requirements.txt
 ```
 
-**Data.** It is not in git. Put these in place first:
+**Data.** It is not in git, and must never be: the prices are from our Fyers login. The quickest way is the two files in our private Hugging Face dataset `AsofData/asofdata-lab`. Signed in to an account that may read it, download `lab-data-1.zip` and `lab-data-2.zip` from its **Files** tab, then in the `lab` folder:
+
+```powershell
+Expand-Archive PATH_TO\lab-data-1.zip -DestinationPath .
+Expand-Archive PATH_TO\lab-data-2.zip -DestinationPath . -Force
+$env:ASOFDATA_ARCHIVE = "$PWD\data\archive"    # only if this PC has no D:\asofdata-archive
+```
+
+It holds the prices, all the Vahan months and the results of the last training. To make the parts yourself instead:
 
 | What | Where | How to get it |
 |---|---|---|

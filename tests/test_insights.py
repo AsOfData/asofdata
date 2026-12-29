@@ -15,7 +15,7 @@ from openbb_vahan.archive import ArchiveError
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.insights import Archive, sector_map
 from openbb_vahan.models.registrations import maker_map
-from openbb_vahan.vahan_feed import daily_tables
+from openbb_vahan.vahan_feed import VAHAN, daily_tables
 
 MARUTI = "MARUTI SUZUKI INDIA LTD"
 OLD_MARUTI = "MARUTI UDYOG LTD"
@@ -420,8 +420,22 @@ def test_a_feed_not_collected_yet_has_no_status(root):
     assert Archive(root, FLIGHTS).status() is None
 
 
+MONTHS = {"unit", "measure", "done", "market", "market_short", "market_about", "source_name", "festival", "breakdowns"}
+TABLES = {"credit", "tables", "headlines", "companies", "items"}
+
+
 def test_every_feed_describes_itself_in_full():
-    for feed in [feed for feed in FEEDS.values() if feed.shown]:
-        wanted = {"name", "category", "source", "source_short", "cadence", "about", "unit", "measure", "done", "market",
-                  "market_short", "market_about", "source_name", "caution", "festival", "breakdowns"}
-        assert wanted <= set(feed.page), feed.id
+    """Every feed we collect is in Feeds. One that has no Workbench of its own says which one shows it."""
+    for name, feed in FEEDS.items():
+        wanted = {"name", "category", "source", "source_short", "cadence", "about", "caution"}
+        if "part_of" in feed.page:
+            assert "workbench" in FEEDS[feed.page["part_of"]["feed"]].page, name
+        else:
+            wanted |= {"months": MONTHS, "tables": TABLES}[feed.page["workbench"]]
+        assert wanted <= set(feed.page), name
+
+
+def test_a_feed_whose_list_comes_from_its_source_is_not_asked_what_is_missing(root):
+    def asked(now):
+        raise AssertionError("asked the source")
+    assert Archive(root, replace(VAHAN, once=True, tables=asked)).runs()[0]["missing"] == []

@@ -27,7 +27,7 @@ from openbb_vahan.feed import Feed
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.gold import GoldResults
 from openbb_vahan.insights import Archive
-from openbb_vahan.oil import OilGas
+from openbb_vahan.tables import Tables
 from openbb_vahan.vahan_feed import VAHAN
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -35,26 +35,65 @@ HOST = "127.0.0.1"  # this PC only: there is no login
 PORT = 7300
 
 
-def _pick(request: Request, feed: str = VAHAN.id) -> Archive:
+# The kinds of feed the Workbench can show. A feed's page file names its own.
+MONTHS = "months"  # one number a month for each company, which adds up, such as registrations
+WORKBENCHES: dict[str, type[Archive | Tables]] = {MONTHS: Archive, "tables": Tables}
+OTHER_KIND = "this feed does not have this view"
+PART = Tables  # a feed that is shown inside another one, which its page file names in `part_of`
+
+
+def _reader(root: Path, feed: Feed, cloud: CloudCopy | None) -> Archive | Tables:
+    kind = feed.page.get("workbench", MONTHS)
+    if kind not in WORKBENCHES:
+        raise ValueError(f"{feed.id} asks for an unknown workbench: {kind}")
+    return (PART if "part_of" in feed.page else WORKBENCHES[kind])(root, feed, cloud)
+
+
+def _pick(request: Request, feed: str = VAHAN.id) -> Archive | Tables:
     """The part of the archive that holds the feed a question is about."""
-    archives: dict[str, Archive] = request.app.state.archives
+    archives: dict[str, Archive | Tables] = request.app.state.archives
     if feed not in archives:
         raise LookupError(f"no feed called {feed}")
     return archives[feed]
 
 
-Chosen = Annotated[Archive, Depends(_pick)]
+Chosen = Annotated[Archive | Tables, Depends(_pick)]
 
 
-def _state(archive: Archive) -> dict[str, Any]:
+def _pick_months(archive: Chosen) -> Archive:
+    if isinstance(archive, Archive):
+        return archive
+    raise LookupError(OTHER_KIND)
+
+
+def _pick_tables(archive: Chosen) -> Tables:
+    if isinstance(archive, Tables):
+        return archive
+    raise LookupError(OTHER_KIND)
+
+
+Months = Annotated[Archive, Depends(_pick_months)]
+Many = Annotated[Tables, Depends(_pick_tables)]
+
+
+def _problem(archive: Archive | Tables | None, error: Exception) -> str:
+    """What to tell the page. The reason can name a file, which a feed of many tables must not show."""
+    if not isinstance(archive, Tables) or not isinstance(error, ArchiveError):
+        return str(error)
+    name = archive.feed.page["name"]
+    print(f"{name}: {error}", file=sys.stderr)
+    return f"{name} could not be read; the dashboard's own window says why"
+
+
+def _state(archive: Archive | Tables) -> dict[str, Any]:
     """What a feed holds, or what is wrong with it, so one damaged feed does not hide the rest."""
     try:
         return {"status": archive.status(), "problem": None}
     except ArchiveError as e:
-        return {"status": None, "problem": str(e)}
+        return {"status": None, "problem": _problem(archive, e)}
 
 
-def _routes(feeds: dict[str, Feed], archives: dict[str, Archive], gold: GoldResults | None) -> APIRouter:
+def _routes(feeds: dict[str, Feed], archives: dict[str, Archive | Tables], gold: GoldResults | None) -> APIRouter:
     api = APIRouter(prefix="/api")
 
     @api.get("/feeds")
@@ -70,27 +109,27 @@ def _routes(feeds: dict[str, Feed], archives: dict[str, Archive], gold: GoldResu
         return archive.runs()
 
     @api.get("/overview")
-    def overview(archive: Chosen, as_of: datetime | None = None) -> dict[str, Any]:
+    def overview(archive: Months, as_of: datetime | None = None) -> dict[str, Any]:
         return archive.overview(as_of or datetime.now(IST))
 
     @api.get("/company")
-    def company(archive: Chosen, symbol: str, as_of: datetime | None = None) -> dict[str, Any]:
+    def company(archive: Months, symbol: str, as_of: datetime | None = None) -> dict[str, Any]:
         return archive.company(symbol, as_of or datetime.now(IST))
 
     @api.get("/revisions")
-    def revisions(archive: Chosen, symbol: str, month: str, as_of: datetime | None = None) -> list[dict[str, Any]]:
+    def revisions(archive: Months, symbol: str, month: str, as_of: datetime | None = None) -> list[dict[str, Any]]:
         return archive.revisions(symbol, month, as_of or datetime.now(IST))
 
     @api.get("/compare")
-    def compare(archive: Chosen, start: datetime, end: datetime) -> dict[str, Any]:
+    def compare(archive: Months, start: datetime, end: datetime) -> dict[str, Any]:
         return archive.compare(start, end)
 
     @api.get("/breakdown")
-    def breakdown(archive: Chosen, dimension: str, as_of: datetime | None = None) -> dict[str, Any]:
+    def breakdown(archive: Months, dimension: str, as_of: datetime | None = None) -> dict[str, Any]:
         return archive.breakdown(dimension, as_of or datetime.now(IST))
 
     @api.get("/verify")
-    def verify(archive: Chosen, snapshot_id: str) -> dict[str, Any]:
+    def verify(archive: Months, snapshot_id: str) -> dict[str, Any]:
         return archive.verify(snapshot_id)
 
     @api.get("/export.csv")
@@ -103,42 +142,37 @@ def _routes(feeds: dict[str, Feed], archives: dict[str, Archive], gold: GoldResu
     return api
 
 
-OIL = "/api/oil"
+def _tables_routes() -> APIRouter:
+    """The views of a feed of many tables."""
+    api = APIRouter(prefix="/api")
 
-
-def _oil_routes(oil: OilGas) -> APIRouter:
-    api = APIRouter(prefix=OIL)
-
-    @api.get("")
-    def overview() -> dict[str, Any]:
-        return oil.overview(datetime.now(IST))
+    @api.get("/tables")
+    def tables(archive: Many, as_of: datetime | None = None) -> dict[str, Any]:
+        return archive.overview(as_of or datetime.now(IST))
 
     @api.get("/figures")
-    def figures(dataset: str, unit: str) -> dict[str, Any]:
-        return oil.figures(dataset, unit)
+    def figures(archive: Many, dataset: str, unit: str, as_of: datetime | None = None) -> dict[str, Any]:
+        return archive.figures(dataset, unit, as_of or datetime.now(IST))
 
     @api.get("/changes")
-    def changes() -> dict[str, Any]:
-        return oil.changes()
+    def changes(archive: Many, dataset: str | None = None, as_of: datetime | None = None) -> dict[str, Any]:
+        return archive.changes(as_of or datetime.now(IST), dataset)
 
     @api.get("/companies")
-    def companies() -> dict[str, Any]:
-        return oil.companies()
+    def companies(archive: Many, as_of: datetime | None = None) -> dict[str, Any]:
+        return archive.companies(as_of or datetime.now(IST))
 
     @api.get("/said")
-    def said() -> dict[str, Any]:
-        return oil.said()
+    def said(archive: Many, as_of: datetime | None = None) -> dict[str, Any]:
+        return archive.said(as_of or datetime.now(IST))
 
     return api
 
 
 def _answer_with(status: int) -> Callable[[Request, Exception], JSONResponse]:
     def handler(request: Request, error: Exception) -> JSONResponse:
-        if isinstance(error, ArchiveError) and request.url.path.startswith(OIL):
-            # The reason can name a file, and the oil and gas page must not.
-            print(f"Oil and gas: {error}", file=sys.stderr)
-            error = ArchiveError("the oil and gas figures could not be read; the dashboard's own window says why")
-        return JSONResponse({"detail": str(error)}, status_code=status)
+        archive = request.app.state.archives.get(request.query_params.get("feed", VAHAN.id))
+        return JSONResponse({"detail": _problem(archive, error)}, status_code=status)
 
     return handler
 
@@ -149,7 +183,6 @@ def create_app(root: Path, feeds: dict[str, Feed] = FEEDS, cloud: CloudCopy | No
 
     `gold` adds our paper trading results to the Strategy Analytics page.
     """
-    feeds = {key: feed for key, feed in feeds.items() if feed.shown}
     # Windows can have .js registered as plain text, which browsers refuse to run.
     mimetypes.add_type("text/javascript", ".js")
     app = FastAPI(title="AsOfData dashboard", docs_url=None, redoc_url=None, openapi_url=None)
@@ -166,9 +199,9 @@ def create_app(root: Path, feeds: dict[str, Feed] = FEEDS, cloud: CloudCopy | No
         response.headers["Cache-Control"] = "no-cache"
         return response
 
-    app.state.archives = {key: Archive(root, feed, cloud) for key, feed in feeds.items()}
+    app.state.archives = {key: _reader(root, feed, cloud) for key, feed in feeds.items()}
     app.include_router(_routes(feeds, app.state.archives, gold))
-    app.include_router(_oil_routes(OilGas(root, cloud)))
+    app.include_router(_tables_routes())
     app.mount("/", StaticFiles(directory=STATIC, html=True))
     return app
 

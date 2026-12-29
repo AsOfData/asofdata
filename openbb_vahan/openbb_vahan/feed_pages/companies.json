@@ -1,0 +1,23 @@
+{
+  "part_of": { "feed": "ppac", "view": "company" },
+  "name": "Company filings, oil and gas",
+  "category": "Energy",
+  "source": "Results and annual reports on the companies’ own sites",
+  "source_short": "Company filings",
+  "cadence": "Quarterly, looked for daily",
+  "about": "Revenue, net profit and crude processed, as filed. Shown in Oil and gas, beside PPAC’s figures.",
+  "caution": "Company-only and group figures are kept apart.",
+  "tables": {
+    "revenue": "Revenue",
+    "net_profit": "Net profit",
+    "crude_processed": "Crude oil processed",
+    "refining_margin": "Refining margin"
+  },
+  "companies": {
+    "CPCL": { "symbol": "CHENNPETRO", "name": "Chennai Petroleum Corporation Limited" },
+    "Veedol": { "symbol": "VEEDOL", "name": "Veedol Corporation Limited" },
+    "Gandhar Oil": { "symbol": "GANDHAR", "name": "Gandhar Oil Refinery (India) Limited" },
+    "Panama Petrochem": { "symbol": "PANAMAPET", "name": "Panama Petrochem Limited" },
+    "Agarwal Industrial": { "symbol": "AGARIND", "name": "Agarwal Industrial Corporation Limited" }
+  }
+}

@@ -263,7 +263,7 @@ def test_recovering_skips_feeds_that_have_no_old_reports(old_reports):
     assert {dimension for dimension, _ in asked} == {"report"}
 
 
-def test_a_hidden_feed_is_not_on_the_dashboard(tmp_path):
+def test_a_feed_with_an_unknown_kind_of_workbench_is_refused(tmp_path):
     (tmp_path / "captures").mkdir()
-    app = create_app(tmp_path, {"flights": FLIGHTS, "secret": replace(FLIGHTS, id="secret", shown=False)})
-    assert set(app.state.archives) == {"flights"}
+    with pytest.raises(ValueError, match="pages of its own"):
+        create_app(tmp_path, {"flights": replace(FLIGHTS, page={**FLIGHTS.page, "workbench": "pages of its own"})})

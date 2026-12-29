@@ -21,7 +21,7 @@ function responsive(className, draw) {
 const legend = (series) => h('div', { class: 'legend' }, series.map((line) =>
   h('span', {}, h('i', { color: line.color }), line.name)))
 
-function drawAxes(svg, { labels, x, y, low, high, width, height, format }) {
+function drawAxes(svg, { labels, x, y, low, high, width, height, format, room }) {
   for (let i = 0; i <= 4; i += 1) {
     const value = low + ((high - low) * i) / 4
     svg.append(
@@ -29,7 +29,7 @@ function drawAxes(svg, { labels, x, y, low, high, width, height, format }) {
       s('text', { x: PAD.left - 8, y: y(value) + 4, 'text-anchor': 'end' }, format(value)),
     )
   }
-  const every = Math.ceil(labels.length / Math.max(2, Math.floor((width - PAD.left - PAD.right) / 56)))
+  const every = Math.ceil(labels.length / Math.max(2, Math.floor((width - PAD.left - PAD.right) / room)))
   labels.forEach((text, i) => {
     if (i % every === 0) svg.append(s('text', { x: x(i), y: height - 6, 'text-anchor': 'middle' }, text))
   })
@@ -108,7 +108,7 @@ function addTip(svg, { labels, series, x, width, height, exact, onpick }) {
 // series: [{ name, color, values, open }]. `open` is the place of an unfinished month, drawn as a hollow dot.
 export function lineChart({
   labels, series, label, height = 250, format = (v) => short.format(v), exact = format, fromZero = true, step = false, named = true,
-  picked = [], marks = [], onpick = null,
+  picked = [], marks = [], onpick = null, room = 56, // pixels for each label below
 }) {
   const chart = responsive('chart', (width) => {
     const [low, high] = axisRange(series.flatMap((line) => line.values.filter((v) => v != null)), fromZero)
@@ -117,7 +117,7 @@ export function lineChart({
     const y = (v) => PAD.top + inner.height - ((v - low) / (high - low)) * inner.height
     const svg = s('svg', { width, height, role: 'img', 'aria-label': label, class: onpick && 'pickable' })
     if (labels.length > 1) drawMarks(svg, { picked, marks, x, width, height })
-    drawAxes(svg, { labels, x, y, low, high, width, height, format })
+    drawAxes(svg, { labels, x, y, low, high, width, height, format, room })
     series.forEach((line) => drawLine(svg, line, { x, y, step, floor: height - PAD.bottom }))
     return [svg, addTip(svg, { labels, series, x, width, height, exact, onpick })]
   })

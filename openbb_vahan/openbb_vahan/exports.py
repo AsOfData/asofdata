@@ -115,7 +115,7 @@ def _rows(root: Path, record: Record) -> list[dict[str, Any]]:
     return rows
 
 
-def _plain(value: int | Decimal | None, decimals: bool = False) -> int | float | None:
+def plain(value: int | Decimal | None, decimals: bool = False) -> int | float | None:
     """A number as JSON and Excel have them."""
     if value is None:
         return None
@@ -216,7 +216,7 @@ class _Versions:
             **{name: about[name] for name in (
                 "source", "dataset", "company", "item", "source_item", "is_total", "period_type", "period",
                 "financial_year")},
-            "value": _plain(value, decimals),
+            "value": plain(value, decimals),
             "unit": about["unit"],
             "status": NEEDS_REVIEW if scanned else record.get("source_status"),
             "first_seen_at": seen,
@@ -226,8 +226,8 @@ class _Versions:
             "source_report": old["report"] if old else None,
             "older_date_in_file_name": old["older_date_in_file_name"] if old else None,
             "version": len(versions) + 1,
-            "previous_value": _plain(before, decimals),
-            "difference": _plain(changed, decimals),
+            "previous_value": plain(before, decimals),
+            "difference": plain(changed, decimals),
             "only_digits_differ": None if value is None or before is None else bool(
                 fewest and _only_digits_differ(before, value, fewest)),
             "source_url": record["source_url"],
@@ -404,11 +404,11 @@ def fill(sheet: Worksheet, head: list[str], rows: Iterable[Row]) -> None:
     sheet.auto_filter.ref = sheet.dimensions
 
 
-def _latest(entries: list[Entry]) -> list[Entry]:
+def latest_versions(entries: list[Entry]) -> list[Entry]:
     return list({(e["dataset"], e["item"], e["unit"], e["period"]): e for e in entries}.values())
 
 
-def _exactly(value: float) -> Decimal:
+def exactly(value: float) -> Decimal:
     return Decimal(str(value))
 
 
@@ -419,17 +419,17 @@ def _quarters_add_up(year: Entry, held: dict[tuple[str, str, str, str], Entry]) 
     start = _first_day(year)
     names = [_period("Q", date(start.year + (month > 12), (month - 1) % 12 + 1, 1))[1] for month in (4, 7, 10, 13)]
     quarters = [held.get((year["dataset"], year["item"], year["unit"], name)) for name in names]
-    values = [_exactly(q["value"]) for q in quarters if q and q["value"] is not None]
+    values = [exactly(q["value"]) for q in quarters if q and q["value"] is not None]
     if len(values) < 4:
         return None
     added = sum(values, Decimal(0))
     off = Decimal("0.003") if year["dataset"] == "crude_processed" else Decimal("0.05")  # each was rounded by the company
-    return "yes" if abs(added - _exactly(year["value"])) <= off else f"no, they make {_plain(added)}"
+    return "yes" if abs(added - exactly(year["value"])) <= off else f"no, they make {plain(added)}"
 
 
-def _result_rows(entries: list[Entry]) -> list[Row]:
+def result_rows(entries: list[Entry]) -> list[Row]:
     """Each company's latest figures, from its own filings."""
-    latest = _latest(entries)
+    latest = latest_versions(entries)
     held = {(e["dataset"], e["item"], e["unit"], e["period"]): e for e in latest}
     return [{**_proof(e), "Company": e["company"], "Measure": e["dataset"].replace("_", " "), "Item": e["item"],
              "Financial year": e["financial_year"], "Period type": e["period_type"], "Period": e["period"],
@@ -443,44 +443,44 @@ def _months(entry: Entry) -> list[str]:
     return [f"{n // 12}-{n % 12 + 1:02}" for n in range(first, first + MONTHS_OF.get(entry["period_type"], 12))]
 
 
-def _beside_rows(official: list[Entry], filed: list[Entry]) -> list[Row]:
+def beside_rows(official: list[Entry], filed: list[Entry]) -> list[Row]:
     """Crude oil processed as PPAC has it, next to the company's own number for the same months.
 
     PPAC's is added up from its refineries, because what its company totals include changes.
     """
     months: dict[tuple[str, str], list[Entry]] = defaultdict(list)
-    for entry in _latest(official):
+    for entry in latest_versions(official):
         if (entry["dataset"], entry["period_type"], entry["unit"]) == ("crude_processed", "month", "thousand tonnes") \
                 and not entry["is_total"] and entry["value"] is not None:
             months[entry["company"], entry["period"]].append(entry)
     rows = []
-    for own in _latest(filed):
+    for own in latest_versions(filed):
         if own["dataset"] != "crude_processed" or own["unit"] != "million tonnes" or own["value"] is None:
             continue
         parts = [months.get((own["company"], name), []) for name in _months(own)]
         if not all(parts):
             continue  # a month is missing, so there is nothing to compare
         found = [entry for part in parts for entry in part]
-        ppac = sum((_exactly(entry["value"]) for entry in found), Decimal(0))
-        company = _exactly(own["value"]) * 1000
+        ppac = sum((exactly(entry["value"]) for entry in found), Decimal(0))
+        company = exactly(own["value"]) * 1000
         rows.append({
             "Company": own["company"], "Measure": "crude processed", "Period type": own["period_type"], "Period": own["period"],
-            "Financial year": own["financial_year"], "PPAC": _plain(ppac), "Company's own": _plain(company),
-            "Difference": _plain(ppac - company), "Unit": "thousand tonnes", "Company's status": own["status"],
+            "Financial year": own["financial_year"], "PPAC": plain(ppac), "Company's own": plain(company),
+            "Difference": plain(ppac - company), "Unit": "thousand tonnes", "Company's status": own["status"],
             "First seen (IST)": max(_time(entry["first_seen_at"]) for entry in (*found, own)),
             "PPAC link": found[0]["source_url"], "Company link": own["source_url"]})
     return rows
 
 
-def _fuel_rows(official: list[Entry], filed: list[Entry], sells: dict[str, str]) -> list[Row]:
+def fuel_rows(official: list[Entry], filed: list[Entry], sells: dict[str, str]) -> list[Row]:
     """What a company took in, next to how much of its product all of India used in the same months.
 
     PPAC does not name these companies. The fuel use is not their own sales.
     """
-    used = {(entry["item"], entry["period"]): entry for entry in _latest(official)
+    used = {(entry["item"], entry["period"]): entry for entry in latest_versions(official)
             if (entry["dataset"], entry["period_type"], entry["unit"]) == ("fuel_use", "month", "thousand tonnes")
             and entry["value"] is not None}
-    latest = _latest(filed)
+    latest = latest_versions(filed)
     profits = {(entry["item"], entry["unit"], entry["period"]): entry for entry in latest if entry["dataset"] == "net_profit"}
     rows = []
     for own in latest:
@@ -498,7 +498,7 @@ def _fuel_rows(official: list[Entry], filed: list[Entry], sells: dict[str, str])
             "Financial year": own["financial_year"], "Revenue": own["value"], "Net profit": profit["value"] if profit else None,
             "Unit": own["unit"], "Status": NEEDS_REVIEW if NEEDS_REVIEW in states else own["status"],
             "PPAC product": product, "Fuel use is for": "All India",
-            "Fuel use": _plain(sum((_exactly(entry["value"]) for entry in found), Decimal(0))), "Fuel use unit": "thousand tonnes",
+            "Fuel use": plain(sum((exactly(entry["value"]) for entry in found), Decimal(0))), "Fuel use unit": "thousand tonnes",
             "First seen (IST)": max(_time(entry["first_seen_at"]) for entry in (*found, *both)),
             "Company link": own["source_url"], "PPAC link": found[0]["source_url"]})
     return rows
@@ -506,7 +506,7 @@ def _fuel_rows(official: list[Entry], filed: list[Entry], sells: dict[str, str])
 
 def _workbook(feed: Feed, read: _Read, runs: list[_Run], beside: _Read, quotes: list[tuple[Feed, _Read]]) -> bytes:
     entries = read.entries
-    latest = _latest(entries)
+    latest = latest_versions(entries)
     drafted = [entry for _, quoted in quotes for entry in quoted.drafted]
     changes = sorted((e for e in entries if e["version"] > 1), key=lambda e: datetime.fromisoformat(e["known_at"]))
     monthly = [_value_row(e, "Month") for e in latest if e["period_type"] == "month"]
@@ -514,11 +514,11 @@ def _workbook(feed: Feed, read: _Read, runs: list[_Run], beside: _Read, quotes: 
         "Latest values": (_VALUE_HEAD, map(_value_row, latest)),
         "Changes": (_CHANGE_HEAD, map(_change_row, changes)),
         "PPAC monthly": ([name if name != "Period" else "Month" for name in _VALUE_HEAD], monthly),
-        "Company results": (_RESULT_HEAD, _result_rows(beside.entries)),
+        "Company results": (_RESULT_HEAD, result_rows(beside.entries)),
         "Promises": (drafts.PROMISE_HEAD, drafts.rows(drafted, "promise")),
         "Government statements": (drafts.STATEMENT_HEAD, drafts.rows(drafted, "statement")),
-        "PPAC against company": (_BESIDE_HEAD, _beside_rows(entries, beside.entries)),
-        "Company beside fuel use": (_FUEL_HEAD, _fuel_rows(entries, beside.entries, feed.beside.sells if feed.beside else {})),
+        "PPAC against company": (_BESIDE_HEAD, beside_rows(entries, beside.entries)),
+        "Company beside fuel use": (_FUEL_HEAD, fuel_rows(entries, beside.entries, feed.beside.sells if feed.beside else {})),
         "Sources": (_SOURCE_HEAD, [*_source_rows(feed, read.records),
                                    *(_source_rows(feed.beside, beside.records) if feed.beside else []),
                                    *(row for other, quoted in quotes if other != feed.beside

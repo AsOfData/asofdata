@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import * as logic from '../openbb_vahan/openbb_vahan/static/logic.js'
+import * as oil from '../openbb_vahan/openbb_vahan/static/oil/figures.js'
 import * as strategy from '../openbb_vahan/openbb_vahan/static/strategy/pages.js'
 
 const month = (name, value, complete = true) => ({ month: name, value, complete })
@@ -532,4 +533,88 @@ test('strategy: funding paid is a minus and funding received a plus', () => {
 
 test('strategy: a fee that came back is not shown as a cost', () => {
   shows(strategyPage('#live/closed-trades', { ...results, trades: [{ ...trade, fees: -0.8 }] }), '+4.00 −0.80')
+})
+
+// ---- Oil and gas ----
+
+const figure = (item, period, value, more = {}) => ({ item, period, value, period_type: 'month', is_total: false, ...more })
+
+test('a number keeps every digit it was printed with', () => {
+  assert.equal(oil.exact(2.2923131297), '2.2923131297')
+  assert.equal(oil.exact(12943.79232545), '12,943.79232545')
+  assert.equal(oil.exact(0), '0')
+})
+
+test('a blank is a dash, never zero', () => {
+  assert.equal(oil.exact(null), '–')
+})
+
+test('periods are named in words', () => {
+  assert.equal(oil.periodName('2026-11'), 'Nov 2026')
+  assert.equal(oil.periodName('2025-26'), 'FY 2025-26')
+  assert.equal(oil.periodName('2026-04-01'), '01 Apr 2026')
+  assert.equal(oil.periodName('2026-07 to 2026-09'), 'Jul to Sep 2026')
+  assert.equal(oil.periodName('2025-10 to 2026-03'), 'Oct 2025 to Mar 2026')
+})
+
+test('a year like 2011-12 is a financial year when the source says so, and a month otherwise', () => {
+  assert.equal(oil.periodName('2011-12', 'financial year'), 'FY 2011-12')
+  assert.equal(oil.periodName('2011-12', 'month'), 'Dec 2011')
+})
+
+test('short names of fuels are explained, and others are left as printed', () => {
+  assert.equal(oil.itemName('HSD'), 'Diesel (HSD)')
+  assert.equal(oil.itemName('Import: MS'), 'Import: Petrol (MS)')
+  assert.equal(oil.itemName('BPCL-KOCHI, KERALA'), 'BPCL-KOCHI, KERALA')
+})
+
+test('a month that is missing is a gap in the line, not a zero', () => {
+  const line = oil.lineOf([figure('A', '2026-01', 5), figure('A', '2025-11', 3)])
+  assert.deepEqual(line, { periods: ['2025-11', '2025-12', '2026-01'], values: [3, null, 5] })
+})
+
+test('missing quarters and financial years are gaps too', () => {
+  const quarter = (period, value) => figure('A', period, value, { period_type: 'quarter' })
+  assert.deepEqual(oil.lineOf([quarter('2025-04 to 2025-06', 1), quarter('2025-10 to 2025-12', 2)]),
+    { periods: ['2025-04 to 2025-06', '2025-07 to 2025-09', '2025-10 to 2025-12'], values: [1, null, 2] })
+  const year = (period, value) => figure('A', period, value, { period_type: 'financial year' })
+  assert.deepEqual(oil.lineOf([year('2013-14', 1), year('2015-16', 2)]), { periods: ['2013-14', '2014-15', '2015-16'], values: [1, null, 2] })
+})
+
+test('half years are half a year apart', () => {
+  const half = (period, value) => figure('A', period, value, { period_type: 'half year' })
+  assert.deepEqual(oil.lineOf([half('2025-04 to 2025-09', 1), half('2026-04 to 2026-09', 2)]).periods,
+    ['2025-04 to 2025-09', '2025-10 to 2026-03', '2026-04 to 2026-09'])
+})
+
+test('dates are shown as they are, because they need not be regular', () => {
+  const day = (period, value) => figure('A', period, value, { period_type: 'date' })
+  assert.deepEqual(oil.lineOf([day('2025-04-01', 1), day('2012-04-01', 2)]).periods, ['2012-04-01', '2025-04-01'])
+})
+
+test('the ranking is of the latest period, biggest first, without totals and blanks', () => {
+  const rows = [figure('A', '2026-10', 99), figure('A', '2026-11', 5), figure('B', '2026-11', 7), figure('C', '2026-11', null), figure('ALL', '2026-11', 12, { is_total: true })]
+  assert.deepEqual(oil.ranking(rows), { period: '2026-11', rows: [{ item: 'B', value: 7 }, { item: 'A', value: 5 }] })
+})
+
+test('a table of totals only has no ranking', () => {
+  assert.equal(oil.ranking([figure('ALL', '2026-11', 12, { is_total: true })]), null)
+})
+
+test('the first item shown is the largest total, so India and not one company', () => {
+  assert.equal(oil.firstItem([figure('GRAND TOTAL', '2026-11', 24038, { is_total: true }), figure('RIL TOTAL', '2026-11', 6272, { is_total: true }), figure('BLANK', '2026-11', null, { is_total: true })]), 'GRAND TOTAL')
+})
+
+test('the first item shown is the total with the latest figure', () => {
+  assert.equal(oil.firstItem([figure('A', '2026-11', 1), figure('OLD TOTAL', '2025-01', 9, { is_total: true }), figure('TOTAL', '2026-11', 5, { is_total: true })]), 'TOTAL')
+  assert.equal(oil.firstItem([figure('A', '2026-10', 1), figure('B', '2026-11', 1)]), 'B')
+})
+
+test('kinds of period are offered only if there are any', () => {
+  assert.deepEqual(oil.kindsOf([figure('A', '2025-26', 1, { period_type: 'financial year' }), figure('A', '2026-11', 1)]), { month: 'Months', 'financial year': 'Financial years' })
+})
+
+test('a promise that is due and that nobody has checked says so', () => {
+  assert.equal(oil.promiseStatus({ status: null }), 'due, result not checked yet')
+  assert.equal(oil.promiseStatus({ status: 'met' }), 'met')
 })

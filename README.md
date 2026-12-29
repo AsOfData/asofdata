@@ -159,7 +159,7 @@ The `ppac` feed collects India's official oil and gas figures from the [Petroleu
 - **Old figures:** add `--feed ppac --recover` to the command above, once, to read history from PPAC's old [monthly Snapshot reports](#old-figures-from-ppacs-snapshot-reports). It does not collect today's tables.
 - **If a table changes shape**, that table stops and the email says why. That means a new or missing name, a cell that is not a number, or parts that no longer add up. The original is still saved, and the other tables go on.
 - **If PPAC refuses us**, the feed stops for that run and does not ask again until the next look.
-- **It is not on the dashboard yet.** Source: PPAC, which allows free reproduction if the source is prominently acknowledged.
+- **On the dashboard** it is under [Oil and gas](#oil-and-gas-on-the-dashboard). Source: PPAC, which allows free reproduction if the source is prominently acknowledged.
 
 After each run it makes these in `exports/ppac` in the data folder, and uploads them:
 
@@ -326,9 +326,20 @@ Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added
 - **What changed:** compares two collections, including late changes to finished months.
 - **Proof:** each number shows when we knew it and the fingerprint of its original file, and can check that file again.
 - **Export CSV:** every row carries its time and fingerprint.
+- **Oil and gas:** PPAC's figures and companies' own results, in a tab of its own. See [below](#oil-and-gas-on-the-dashboard).
 - **Strategy Analytics:** our gold paper trading on a Bybit demo account, in a tab of its own. See [below](#strategy-analytics).
 
 It only reads the archive and only answers on this PC. The page itself loads nothing from the internet, and the server contacts only Hugging Face, and only with `--hf-dataset` or `--gold-dataset`. It has no login, so do not put it on a network.
+
+### Oil and gas on the dashboard
+
+It reads the JSON files the collector makes in `exports/ppac` and `exports/companies`, from the same archive as the rest of the dashboard. It has five views: an overview of the latest month that is over, every table with its history, companies' results beside PPAC's figures, promises and government statements, and past figures that PPAC changed.
+
+- **It shows no links, file names or fingerprints**, and does not send them to the browser. `oil.py` names every field the page may have, so a new one in the files stays out. We keep the sources in the JSON and Excel files.
+- **Numbers are as printed.** Nothing is rounded, a missing month is a gap, and a blank is a dash. A company's crude processed is added up from its refineries, not taken from PPAC's company totals.
+- **Figures from scanned pages say `needs review`.**
+- **Promises and government statements show only once a person has approved them** with `python -m openbb_vahan.approve`. The page says how many wait. A web address inside a sentence is left out.
+- **Replay does not cover this tab.** Each number shows the day we first saw it, and its earlier value if it changed.
 
 ### Strategy Analytics
 

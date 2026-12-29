@@ -324,6 +324,13 @@ def test_a_half_year_is_named_by_its_months(day, tmp_path):
     assert [(e["period_type"], e["period"]) for e in entries(tmp_path)] == [("half year", "2026-04 to 2026-09")]
 
 
+def test_a_half_year_that_an_early_reader_named_wrongly_is_left_out(day, tmp_path):
+    """The archive keeps what was read then. Those numbers were of a whole year, or of another half."""
+    filed(day, 20, 5, 9, (10, 22), start=date(2026, 4, 1), frequency="H")
+    filed(day, 21, 9, 9, (10, 22), start=date(2026, 10, 1), frequency="H")
+    assert [(e["period"], e["value"]) for e in entries(tmp_path)] == [("2026-04 to 2026-09", 5)]
+
+
 def test_a_number_from_a_scan_needs_review_until_a_later_filing_has_it_as_text(day, tmp_path):
     filed(day, 20, 5, 6, (7, 23), scanned=True)
     assert [e["status"] for e in entries(tmp_path)] == ["needs review"]

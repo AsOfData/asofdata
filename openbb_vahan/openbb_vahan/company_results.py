@@ -32,6 +32,7 @@ RUPEES = {"cror": "crore rupees", "lakh": "lakh rupees", "lac": "lakh rupees",
 KINDS = {"standalone": "company only", "consolidated": "group"}
 SPANS = {"quarter": ("Q", 3), "threemonths": ("Q", 3), "sixmonths": ("H", 6), "halfyear": ("H", 6),
          "ninemonths": ("9", 9), "year": ("A", 12)}
+LAST_MONTH = {"H": 9, "9": 12, "A": 3}  # in which each stretch ends, because the year begins in April
 LABELS = {  # how a row of the table can begin, without spaces and in small letters
     "revenue": ["revenuefromoperations"], "other": ["otherincome"], "income": ["totalincome", "totalrevenue"],
     "before_tax": ["profit/(loss)beforetax", "profitbeforetax"],
@@ -207,10 +208,14 @@ def _day(text: str) -> date | None:
 
 
 def _groups(line_bits: list[Bit]) -> list[Bit]:
-    """The words of a line that stand together, such as QUARTER ENDED, each group as one."""
+    """The words of a line that stand together, such as QUARTER ENDED, each group as one.
+
+    What comes after ENDED is the next heading, however close it is.
+    """
     groups: list[Bit] = []
     for bit in line_bits:
-        if groups and bit.left - groups[-1].right < 15:
+        begins = _squeeze(bit.text).startswith(("quarter", "three", "six", "half", "nine", "year"))
+        if groups and bit.left - groups[-1].right < 15 and not (begins and _squeeze(groups[-1].text).endswith("ended")):
             last = groups.pop()
             bit = Bit(last.left, bit.right, last.height, f"{last.text} {bit.text}")
         groups.append(bit)
@@ -281,7 +286,7 @@ def _periods(lines: list[list[Bit]], at: int, columns: list[Bit]) -> list[Period
     for left, right in pairwise(edges):
         words = [" ".join(bit.text for bit in line if left <= bit.middle < right) for line in over]
         own.append(next((span for text in reversed(words) if (span := _span(text))), None))
-        days.append(_day("|".join(words)))
+        days.append(_day("|".join(filter(None, words))))
     # One day and month can stand over the years of two columns.
     dates = [group for line in over for group in _groups(line) if _day(f"{group.text}|{columns[0].text[-4:]}")]
     for i, column in enumerate(columns):
@@ -300,7 +305,7 @@ def _periods(lines: list[list[Bit]], at: int, columns: list[Bit]) -> list[Period
         own = _spans(columns, sorted(headings, key=lambda heading: heading.left))
     periods = []
     for column, day, span in zip(columns, days, own, strict=True):
-        if day is None or span is None or day.month % 3 or (span[0] == "A" and day.month != 3):
+        if day is None or span is None or day.month % 3 or day.month != LAST_MONTH.get(span[0], day.month):
             raise _Unclear(f"the column headed {column.text} is not about a period we know")
         periods.append((span[0], _add_months(day.replace(day=1), 1 - span[1])))
     if len(set(periods)) != len(periods):

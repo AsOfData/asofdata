@@ -589,6 +589,21 @@ def test_values_only_the_copy_has_are_never_overwritten(day, tmp_path, hub):
     assert any("boats-20261221" in name for name in hub.files)
 
 
+@pytest.mark.parametrize(("period", "replaced"), [("2026-10 to 2027-03", True), ("2026-04 to 2026-09", False)])
+def test_only_half_years_we_leave_out_may_disappear_from_the_copy(day, tmp_path, hub, period, replaced):
+    """The copy got the wrongly named ones before we left them out. A right one that only it has is still kept."""
+    day(20, Count("BIG AIR", NOVEMBER, 5))
+    upload(tmp_path, DATASET, "boats")
+    held = json.loads(hub.files[JSON])
+    hub.change(JSON, json.dumps([*held, {**held[0], "period_type": "half year", "period": period, "value": 9}]).encode())
+    if replaced:
+        upload(tmp_path, DATASET, "boats")
+    else:
+        with pytest.raises(UploadError, match="has values this PC does not"):
+            upload(tmp_path, DATASET, "boats")
+    assert (hub.files[JSON] == (tmp_path / JSON).read_bytes()) is replaced
+
+
 def test_recovered_history_replaces_the_files_in_the_copy(day, tmp_path, hub):
     """The number we saw is still there, now known from an earlier day, and so is no longer news on ours."""
     day(20, Count("BIG AIR", NOVEMBER, 5))

@@ -27,7 +27,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from openbb_vahan import drafts
-from openbb_vahan.archive import ArchiveError, exports_folder, replace_file, table_name
+from openbb_vahan.archive import ArchiveError, exports_folder, is_wrong_half, replace_file, table_name
 from openbb_vahan.client import IST
 from openbb_vahan.feed import Feed, Item
 from openbb_vahan.insights import RUN_GAP
@@ -174,10 +174,10 @@ class _Versions:
         now: set[Key] = set()
         years = set()
         for row in rows:
-            if row["frequency"] == "H" and row["period_start"].month != 4:
-                continue  # half years end in September; until 29 Dec 2026 some scans' headings were misread
-            item = describe(record["dimension"], row["entity"])
             kind, period = _period(row["frequency"], row["period_start"])
+            if is_wrong_half(kind, period):
+                continue
+            item = describe(record["dimension"], row["entity"])
             key = item.dataset, item.name, row["unit"], period
             if key in now:
                 raise ArchiveError(f"{record['snapshot_id']} has {item.name} for {period} twice")

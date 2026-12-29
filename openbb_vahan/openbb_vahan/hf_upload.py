@@ -25,7 +25,7 @@ from huggingface_hub import CommitOperationAdd, HfApi
 from huggingface_hub.errors import HfHubHTTPError, LocalTokenNotFoundError, RevisionNotFoundError
 from huggingface_hub.hf_api import RepoFile
 
-from openbb_vahan.archive import exports_folder, raw_name, table_name
+from openbb_vahan.archive import exports_folder, is_wrong_half, raw_name, table_name
 from openbb_vahan.record_index import INDEX, load, store
 
 FOLDERS = ("raw/", "table/", "captures/", "joined/")
@@ -185,6 +185,8 @@ def _values(content: bytes) -> dict[tuple[object, ...], list[datetime]]:
     """When each value a JSON file has was known. A number can have the same value more than once."""
     times = defaultdict(list)
     for entry in json.loads(content):
+        if is_wrong_half(entry.get("period_type", ""), entry.get("period", "")):
+            continue  # we leave these out on purpose, so they are not lost
         about = tuple(entry.get(name) for name in ("item", "unit", "period_type", "period", "value"))
         times[about].append(datetime.fromisoformat(entry.get("known_at") or entry["first_seen_at"]))
     return {about: sorted(known) for about, known in times.items()}

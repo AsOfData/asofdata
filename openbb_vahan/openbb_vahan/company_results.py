@@ -390,7 +390,7 @@ def _check(values: dict[str, Decimal | None], period: Period) -> None:
 
 _MONTH = "|".join(MONTHS)
 _AMOUNT = r"us[$s]{1,2}(\(?\d+[.,]\d\d?\)?)(?:per|/)b(?:bl|arrel)"
-_PERIOD = (rf"(?:(?:period|quarter)?(?P<first>{_MONTH})[a-z]*-(?P<last>{_MONTH})[a-z]*(?P<year>20\d\d)"
+_PERIOD = (rf"(?:(?:period|quarter)?(?P<first>{_MONTH})[a-z]*-?(?P<last>{_MONTH})[a-z]*(?P<year>20\d\d)"
            rf"|(?P<span>quarter|year)ended(?P<month>{_MONTH})[a-z]*(?P<end>20\d\d)"
            r"|(?:financialyear)?(?P<fy>20\d\d)-\d\d|(?:period)?q(?P<number>[1-4])(?P<qy>20\d\d)-\d\d)")
 

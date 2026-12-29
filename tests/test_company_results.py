@@ -110,6 +110,9 @@ def test_the_refining_margin_comes_from_the_notes():
      {("A", date(2015, 4, 1)): "5.27", ("A", date(2014, 4, 1)): "1.97"}),
     (date(2017, 4, 1), ("Average Gross Refining Margin for the quarter ended June 2017 is US$ 3.81 per bbl (April- June'2016: US$ 8.02 per bbl)."),
      {("Q", date(2017, 4, 1)): "3.81", ("Q", date(2016, 4, 1)): "8.02"}),
+    # Some files lose the dash between two months, and split a number.
+    (date(2018, 4, 1), "Average Gross Refining Margin for the quarter ended June 2018 is US$ 7 .11 per bbl (April June'2017: US$ 3.81 per bbl).",
+     {("Q", date(2018, 4, 1)): "7.11", ("Q", date(2017, 4, 1)): "3.81"}),
     # A quarter against a whole year is no pair, and which of the two is meant is not for us to guess.
     (date(2016, 4, 1), "Average Gross Refining Margin for the quarter ended June 2016 is US$ 8.02 per bbl (2015-16: US $ 10.09 per bbl)", {}),
     (date(2018, 1, 1), ("Average Gross Refining Margin for the Year ended Mar 2018 is US$ 6.42 per bbl (Year ended Mar 2017: US $ 6.05 per bbl)"),

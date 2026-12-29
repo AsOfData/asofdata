@@ -204,8 +204,8 @@ class _Versions:
         if versions and before == value:
             if versions[-1]["status"] == NEEDS_REVIEW and not scanned:
                 versions[-1]["status"] = CONFIRMED
-            if not old and record["known_at"] < datetime.fromisoformat(versions[-1]["first_seen_at"]):
-                versions[-1]["first_seen_at"] = seen  # we had it before we saw it in an old report
+            if record["known_at"] < datetime.fromisoformat(versions[-1]["first_seen_at"]):
+                versions[-1]["first_seen_at"] = seen  # we had it before we saw it in an older report or filing
             return
         fewest = self._feed.printed_to.get(about["unit"])
         decimals = fewest is not None and fewest < 1

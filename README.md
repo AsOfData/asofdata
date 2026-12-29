@@ -198,7 +198,16 @@ The `companies` feed saves what oil and gas companies file on their own sites, a
 - **A company is added only after somebody has read what its site says about copying**, and found no rule against it. We do not use NSE.
 - **It needs one more install**, because many filings are scanned: `uv pip install --python .venv --require-hashes -r ci/scans.txt`. It reads the words in a picture on this PC, and sends nothing anywhere.
 - **A table counts only if its sums hold** in every column: revenue and other income make total income, and profit before tax less tax makes profit. Otherwise it gives no numbers, and the Sources sheet says why.
-- **Figures from a scanned page have the status `needs review`**, until a later filing has the same figure as real text.
+- **Figures from a scanned page have the status `needs review`** until something backs them. The status then says what:
+
+  | Status | What was found | Who |
+  |---|---|---|
+  | `confirmed by a later filing` | A later filing has the same figure as real text | The collector |
+  | `checked: another filing agrees` | The scan of another filing gives the same figure for the same months | The collector |
+  | `checked: sums agree` | The quarters make the half year or year, to the last digit | The collector |
+  | `checked against the filing` | Somebody compared the figure with the page | See [below](#promises-and-government-statements) |
+
+  A refining margin is an average, so no sum can check it. If a later filing gives another number, that one starts as `needs review`.
 - **Company-only and group figures are separate.** Periods are named by their months, because companies' years differ.
 - **Units are kept as printed**: crore, lakh or million rupees. A company that changes its unit has a row in each.
 - **Each file is asked for once.** The lists of filings are saved every day. Reading the scans of the first run takes over an hour. A run stops after 30 minutes like every feed, and the next one goes on from there; `--history` adds the older annual reports.
@@ -238,6 +247,8 @@ To approve rows:
 1. It makes `review\to-approve.xlsx` in the data folder, with every row that waits.
 2. Write `approve` or `reject` under **Decision**. You can correct **Companies**, separated by `;`. Rows without a decision stay for another day.
 3. Save and close the file, and run the command again. It archives your decisions, updates the sheets, and leaves what is not clear in the file, with the reason. A later decision about a row replaces an earlier one, and both are kept.
+
+The sheet **Scanned figures** has those that still need review, with a link to the filing. Compare the number, the months and company or group with the page, and write `approve` if all are right. The archive keeps the day, who checked, and the fingerprint of the filing. A wrong figure cannot be corrected here: leave it and tell the team.
 
 An approved promise comes back to the file when it is due. The JSON files are `exports/government/government_statements`, `exports/government/promises` and `exports/companies/promises`. Rejected rows are only there.
 
@@ -345,7 +356,7 @@ Pick **Oil and gas (PPAC)** under Feeds. It reads the JSON files the collector m
 
 - **It shows no links, file names or fingerprints**, and does not send them to the browser. `tables.py` names every field the page may have, so a new one in the files stays out. We keep the sources in the JSON and Excel files.
 - **Numbers are as printed.** Nothing is rounded, a missing month is a gap, and a blank is a dash. A company's crude processed is added up from its refineries, not taken from PPAC's company totals.
-- **Figures from scanned pages say `needs review`.**
+- **Figures from scanned pages say `needs review`**, or how they were checked.
 - **Promises and government statements show only once a person has approved them** with `python -m openbb_vahan.approve`. The page says how many wait. A web address inside a sentence is left out.
 - **Replay** shows each figure as it was known then. A figure from an old report counts as known from that report's own date.
 

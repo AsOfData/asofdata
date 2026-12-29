@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from itertools import count
 
 import openpyxl
@@ -12,7 +13,7 @@ from openbb_vahan import approve, collector
 from openbb_vahan.client import IST
 from openbb_vahan.collector import collect
 from openbb_vahan.exports import export
-from openbb_vahan.feed import Draft, Reading
+from openbb_vahan.feed import Count, Draft, Reading, Recovered
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import _loses_values
 from openbb_vahan.record_index import update
@@ -23,7 +24,7 @@ STATEMENT = Draft("statement", SAID, about="Before it.", said_on=date(2026, 12, 
 LATE = Draft("promise", "=The anticipated completion will be end of September 2026.", about="A pipeline of 22 km.", said_by="CPCL",
              document="Annual report 2025-26", page=152, companies=["CPCL"], due="end of September 2026", due_by=date(2026, 9, 30))
 AHEAD = replace(LATE, said="The anticipated completion will be end of May 2028.", due="end of May 2028", due_by=date(2028, 5, 31))
-SHEET = {"promise": "Promises", "statement": "Government statements"}
+SHEET = {"promise": "Promises", "statement": "Government statements", "figure": "Scanned figures"}
 
 
 @pytest.fixture
@@ -178,3 +179,76 @@ def test_a_file_that_is_open_in_excel_is_not_lost(archive, monkeypatch, capsys):
     monkeypatch.setattr(approve, "replace_file", busy)
     assert approve.main(["--data-dir", str(archive)]) == 1
     assert "close" in capsys.readouterr().err.lower()
+
+
+# Figures from scanned pages
+
+
+@pytest.fixture
+def scans(archive):
+    """Two scanned figures of one filing that nothing else backs."""
+    def fetch(dimension, year, keep):
+        keep(b"%PDF scan")
+        return Reading([Count(f"{measure}: CPCL, group", date(2025, 7, 1), value, unit="crore rupees", frequency="Q")
+                        for measure, value in (("revenue", Decimal("1234.56")), ("net_profit", Decimal("78.9")))],
+                       address="https://example.com/q2.pdf", from_scans=["revenue: CPCL, group", "net_profit: CPCL, group"],
+                       recovered=Recovered(datetime(2025, 10, 27, tzinfo=IST), date(2025, 9, 1), basis="filing date"))
+    collect(archive, replace(FEEDS["companies"], fetch=fetch), [("CPCL", 2025071234)], attempts=1)
+    update(archive)
+    return archive
+
+
+def figure(root, measure):
+    export(root, FEEDS["companies"])
+    [entry] = json.loads((root / f"exports/companies/{measure}/2025-26.json").read_text(encoding="utf-8"))
+    return entry
+
+
+def test_scanned_figures_wait_in_the_review_file_with_their_filing(scans):
+    approve.main(["--data-dir", str(scans)])
+    assert {(row["Measure"], row["Item"], row["Period"], row["Value"], row["Unit"], row["Source link"])
+            for row in waiting(scans, "figure")} == {
+        ("revenue", "CPCL, group", "2025-07 to 2025-09", 1234.56, "crore rupees", "https://example.com/q2.pdf"),
+        ("net profit", "CPCL, group", "2025-07 to 2025-09", 78.9, "crore rupees", "https://example.com/q2.pdf")}
+
+
+def test_only_the_figure_a_person_checked_says_so(scans, capsys):
+    decide(scans, "figure", Decision="approve")
+    assert "1 decision saved" in capsys.readouterr().out
+    [left] = waiting(scans, "figure")
+    checked, other = ("revenue", "net_profit") if left["Measure"] == "net profit" else ("net_profit", "revenue")
+    assert (figure(scans, checked)["status"], figure(scans, other)["status"]) == ("checked against the filing", "needs review")
+    assert _loses_values((scans / f"exports/companies/{checked}/2025-26.json").read_bytes(), b"[]")
+
+
+def test_a_check_is_kept_with_its_day_who_did_it_and_the_filing(scans):
+    decide(scans, "figure", Decision="approve")
+    [record] = [json.loads(p.read_text(encoding="utf-8")) for p in scans.glob("captures/*/government-*decision*.json")]
+    [checked] = record["decision"]["checked"]
+    assert record["known_at"].startswith("2026-12-28")
+    assert record["decision"]["by"] == "a person"
+    assert checked["raw_sha256"] == figure(scans, checked["dataset"])["raw_sha256"]
+
+
+def test_a_check_is_of_one_number_and_not_of_the_next(scans):
+    """If a later scan gives another number, that one needs a check of its own."""
+    held = figure(scans, "revenue")
+    approve.save_checks(scans, [{**held, "value": 1234.57}], by="a person")
+    assert figure(scans, "revenue")["status"] == "needs review"
+
+
+def test_a_figure_cannot_be_rejected_here(scans):
+    assert decide(scans, "figure", Decision="reject") == 1
+    [problem] = [row["Problem"] for row in waiting(scans, "figure") if row["Decision"]]
+    assert "cannot be corrected here" in problem
+    assert figure(scans, "revenue")["status"] == "needs review"
+
+
+def test_a_review_file_from_before_figures_were_in_it_still_works(scans):
+    approve.main(["--data-dir", str(scans)])
+    path = scans / "review" / "to-approve.xlsx"
+    book = openpyxl.load_workbook(path)
+    del book["Scanned figures"]
+    book.save(path)
+    assert approve.main(["--data-dir", str(scans)]) == 0
+    assert len(waiting(scans, "figure")) == 2

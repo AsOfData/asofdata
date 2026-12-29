@@ -31,6 +31,16 @@ def decisions_in(records: Iterable[Record]) -> dict[str, Record]:
             for record in records if record["error"] is None and DECISION in record}
 
 
+def checks_in(records: Iterable[Record]) -> set[tuple[Any, ...]]:
+    """The scanned figures that somebody compared with the page, each with the number it had then."""
+    return {figure_key(figure) for record in records if record["error"] is None
+            for figure in record.get(DECISION, {}).get("checked", [])}
+
+
+def figure_key(figure: Entry) -> tuple[Any, ...]:
+    return tuple(figure[name] for name in ("dataset", "item", "unit", "period", "value"))
+
+
 def _status(draft: Record, decision: Record, day: date) -> str | None:
     """What a person said, or that the day has not come yet. Nothing else is known."""
     if draft["kind"] != "promise":

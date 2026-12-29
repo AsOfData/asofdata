@@ -342,10 +342,61 @@ def test_a_half_year_that_an_early_reader_named_wrongly_is_left_out(day, tmp_pat
 def test_a_number_from_a_scan_needs_review_until_a_later_filing_has_it_as_text(day, tmp_path):
     filed(day, 20, 5, 6, (7, 23), scanned=True)
     assert [e["status"] for e in entries(tmp_path)] == ["needs review"]
-    filed(day, 21, 5, 9, (10, 22), scanned=True)
-    assert [e["status"] for e in entries(tmp_path)] == ["needs review"]
     filed(day, 22, 5, 12, (12, 5))
     assert [e["status"] for e in entries(tmp_path)] == ["confirmed by a later filing"]
+
+
+def test_a_scan_is_checked_by_another_filing_and_later_confirmed_by_text(day, tmp_path):
+    filed(day, 20, 5, 6, (7, 23), scanned=True)
+    filed(day, 21, 5, 9, (10, 22), scanned=True)
+    assert [e["status"] for e in entries(tmp_path)] == ["checked: another filing agrees"]
+    filed(day, 22, 5, 12, (12, 5))
+    assert [e["status"] for e in entries(tmp_path)] == ["confirmed by a later filing"]
+
+
+def test_the_same_file_at_another_address_is_not_another_filing(day, tmp_path):
+    filed(day, 20, 5, 6, (7, 23), scanned=True, content=b"one scan")
+    filed(day, 21, 5, 6, (7, 23), scanned=True, content=b"one scan")
+    assert [e["status"] for e in entries(tmp_path)] == ["needs review"]
+
+
+def test_another_filing_with_another_number_checks_nothing(day, tmp_path):
+    filed(day, 20, 5, 6, (7, 23), scanned=True)
+    filed(day, 21, 6, 9, (10, 22), scanned=True)
+    assert [e["status"] for e in entries(tmp_path)] == ["needs review", "needs review"]
+
+
+def scanned_year(day, *figures):
+    """Figures of one item in one scanned filing, as start, frequency and value."""
+    about = Recovered(datetime(2026, 5, 20, tzinfo=IST), date(2026, 3, 1), basis="filing date")
+    day(20, *(Count("BIG AIR", start, Decimal(value), unit="crore rupees", frequency=frequency) for start, frequency, value in figures),
+        recovered=about, from_scans=["BIG AIR"])
+
+
+Q1, Q2, Q3, Q4 = date(2025, 4, 1), date(2025, 7, 1), date(2025, 10, 1), date(2026, 1, 1)
+AGREE, WAITS = "checked: sums agree", "needs review"
+
+
+@pytest.mark.parametrize(("figures", "expected"), [
+    ([(Q1, "Q", "1.10"), (Q2, "Q", "2.20"), (Q3, "Q", "3.30"), (Q4, "Q", "4.40"), (Q1, "A", "11.00")], [AGREE] * 5),
+    ([(Q1, "Q", "1.10"), (Q2, "Q", "2.20"), (Q1, "H", "3.30")], [AGREE] * 3),
+    ([(Q1, "H", "3.30"), (Q3, "Q", "3.30"), (Q4, "Q", "4.40"), (Q1, "A", "11.00")], [AGREE] * 4),
+    ([(Q1, "Q", "1.10"), (Q2, "Q", "2.21"), (Q1, "H", "3.30")], [WAITS] * 3),  # one digit off
+    ([(Q1, "Q", "1.10"), (Q1, "H", "3.30")], [WAITS] * 2),  # a quarter is missing
+])
+def test_scans_are_checked_by_sums_only_if_every_digit_agrees(day, tmp_path, figures, expected):
+    scanned_year(day, *figures)
+    assert [e["status"] for e in entries(tmp_path)] == expected
+
+
+def test_a_refining_margin_is_never_checked_by_a_sum(day, tmp_path):
+    """It is an average, so quarters do not add up to a half year."""
+    about = Recovered(datetime(2026, 5, 20, tzinfo=IST), date(2026, 3, 1), basis="filing date")
+    feed = replace(BOATS, describe=lambda table, name: Item("refining_margin", name, None, False))
+    day(20, *(Count("BIG AIR", start, Decimal(value), unit="dollars", frequency=f) for start, f, value in (
+        (Q1, "Q", "1"), (Q2, "Q", "2"), (Q1, "H", "3"))), feed=feed, recovered=about, from_scans=["BIG AIR"])
+    held = json.loads((tmp_path / "exports" / "boats" / "refining_margin" / "2025-26.json").read_text())
+    assert {e["status"] for e in held} == {WAITS}
 
 
 def test_a_feed_can_leave_its_sheets_to_another(day, tmp_path, monkeypatch):

@@ -1,4 +1,4 @@
-"""Approve or reject the drafts of promises and government statements.
+"""Approve or reject the drafts of promises and government statements, and check figures from scanned pages.
 
 Run it with: python -m openbb_vahan.approve --data-dir PATH
 
@@ -25,7 +25,7 @@ from openbb_vahan import drafts
 from openbb_vahan.archive import replace_file
 from openbb_vahan.client import IST
 from openbb_vahan.collector import collect
-from openbb_vahan.exports import export, fill, records_of
+from openbb_vahan.exports import export, fill, records_of, unchecked
 from openbb_vahan.feed import Keep, Reading
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.record_index import update
@@ -34,6 +34,8 @@ SHEETS = {"promise": "Promises", "statement": "Government statements"}
 ASKS = {"promise": ["Decision", "Companies", "Status", "What happened", "Link to the result"], "statement": ["Decision", "Companies"]}
 SHOWS = {"promise": ["What was said", "Words before it", "Due", "Due by", "Said on", "Said by", "Document", "Page", "Source link", "ID"],
          "statement": ["What was said", "Words before it", "Topics", "Said on", "Said by", "Document", "Source link", "ID"]}
+FIGURES = "Scanned figures"
+FIGURE_HEAD = ["Decision", "Problem", "Company", "Item", "Measure", "Period", "Value", "Unit", "Source link", "ID"]
 WORDS = {"approve": drafts.APPROVED, "reject": drafts.REJECTED}
 
 Row = dict[str, Any]
@@ -89,6 +91,40 @@ def _read(path: Path, waiting: dict[str, drafts.Entry]) -> tuple[list[Row], dict
     return decisions, unclear
 
 
+def _figures(root: Path) -> dict[str, drafts.Entry]:
+    """The scanned figures that nobody has compared with the page, and nothing else backs."""
+    beside = FEEDS["ppac"].beside
+    return {" | ".join(map(str, drafts.figure_key(entry))): entry for entry in (unchecked(root, beside) if beside else [])}
+
+
+def _read_figures(path: Path, waiting: dict[str, drafts.Entry]) -> tuple[list[drafts.Entry], dict[str, Row]]:
+    """The figures a person found right, and the rows that are not clear."""
+    right, unclear = [], {}
+    book = openpyxl.load_workbook(path, read_only=True)
+    try:
+        head, *lines = book[FIGURES].iter_rows(values_only=True) if FIGURES in book.sheetnames else [()]
+        for line in lines:
+            row: Row = {str(name): value for name, value in zip(head, line, strict=False)}
+            decision = str(row["Decision"] or "").strip()
+            if row["ID"] not in waiting or not decision:
+                continue
+            if decision.lower() == "approve":
+                right.append(waiting[row["ID"]])
+            else:
+                unclear[row["ID"]] = {"Decision": decision, "Problem": "Write approve if the filing has this number for this period. "
+                                      "A wrong one cannot be corrected here: leave it and tell the team"}
+    finally:
+        book.close()
+    return right, unclear
+
+
+def save_checks(root: Path, figures: list[drafts.Entry], by: str) -> None:
+    """Put into the archive that these figures were compared with their filings, and by whom."""
+    names = ("dataset", "item", "unit", "period", "value", "raw_sha256")
+    checked = [{name: figure[name] for name in names} for figure in figures]
+    save(root, [{"id": f"figures checked {datetime.now(IST).isoformat()}", "by": by, "checked": checked}])
+
+
 def save(root: Path, decisions: list[Row]) -> None:
     """Put decisions into the archive, each as a file of its own that never changes."""
     start = int(datetime.now(IST).timestamp())
@@ -105,7 +141,7 @@ def save(root: Path, decisions: list[Row]) -> None:
     update(root)
 
 
-def _write(path: Path, waiting: dict[str, drafts.Entry], unclear: dict[str, Row]) -> None:
+def _write(path: Path, waiting: dict[str, drafts.Entry], unclear: dict[str, Row], figures: dict[str, drafts.Entry]) -> None:
     book = openpyxl.Workbook()
     book.remove(book.worksheets[0])
     for kind, title in SHEETS.items():
@@ -121,6 +157,10 @@ def _write(path: Path, waiting: dict[str, drafts.Entry], unclear: dict[str, Row]
                 sheet.add_data_validation(rule)
                 letter = sheet.cell(1, column).column_letter
                 rule.add(f"{letter}2:{letter}{len(lines) + 1}")
+    fill(book.create_sheet(FIGURES), FIGURE_HEAD, [{
+        "Decision": None, "Problem": None, "Company": e["company"], "Item": e["item"], "Measure": e["dataset"].replace("_", " "),
+        "Period": e["period"], "Value": e["value"], "Unit": e["unit"], "Source link": e["source_url"], "ID": name,
+        **unclear.get(name, {})} for name, e in figures.items()])
     out = io.BytesIO()
     book.save(out)
     replace_file(path, out.getvalue())
@@ -136,19 +176,24 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if path.is_file():
             decisions, unclear = _read(path, _waiting(root))
-            if decisions:
-                save(root, decisions)
+            right, wrong = _read_figures(path, _figures(root))
+            unclear |= wrong
+            save(root, decisions)
+            if right:
+                save_checks(root, right, by="a person")
+            if decisions or right:
                 for feed in (*FEEDS["ppac"].quotes, FEEDS["ppac"]):
                     export(root, feed)
-            print(f"{len(decisions)} decision{'' if len(decisions) == 1 else 's'} saved")
-        waiting = _waiting(root)
-        _write(path, waiting, unclear)
+            count = len(decisions) + len(right)
+            print(f"{count} decision{'' if count == 1 else 's'} saved")
+        waiting, figures = _waiting(root), _figures(root)
+        _write(path, waiting, unclear, figures)
     except PermissionError:
         print(f"Close {path} in Excel, then run this again. Saved decisions are safe.", file=sys.stderr)
         return 1
-    print(f"{len(waiting)} rows wait for you in {path}")
-    for row in unclear.values():
-        print(f"NOT CLEAR: {row['Problem']}: {row['What was said']}", file=sys.stderr)
+    print(f"{len(waiting) + len(figures)} rows wait for you in {path}")
+    for name, row in unclear.items():
+        print(f"NOT CLEAR: {row['Problem']}: {row.get('What was said', name)}", file=sys.stderr)
     return 1 if unclear else 0
 
 

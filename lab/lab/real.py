@@ -9,6 +9,7 @@ import pandas as pd
 
 from lab.average import average_distance
 from lab.plugins import Plugin
+from lab.refineries import load_refineries, refinery_growth
 from lab.results import load_prices, load_vahan
 from lab.vahan import registrations
 
@@ -34,4 +35,5 @@ def vahan() -> Plugin:
 
 def plugins() -> list[Plugin]:
     """To add or remove one, change only this list."""
-    return [vahan(), average_distance(200)]
+    oil = load_refineries(ARCHIVE)  # an archive with only Vahan does not have it
+    return [vahan(), average_distance(200), *([] if oil.empty else [refinery_growth(oil)])]

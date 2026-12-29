@@ -185,14 +185,13 @@ PPAC replaces old figures on its site, but its [old monthly reports](https://ppa
 
 ### Companies' own results
 
-The `companies` feed saves what oil and gas companies file on their own sites, and reads revenue and net profit from their results, for each quarter, half year and year. From Chennai Petroleum it also takes crude oil processed, refining margin, annual reports and presentations.
+The `companies` feed saves what oil and gas companies file on their own sites, and reads revenue and net profit from their results, for each quarter, half year and year. From Chennai Petroleum it also takes crude oil processed, refining margin and annual reports.
 
 | Company | Product at PPAC | Results it can find |
 |---|---|---|
 | Chennai Petroleum (CPCL) | Crude oil processed | From April 2015 |
 | Veedol | Lubricants & Greases | The current financial year. Its `robots.txt` asks automated visitors to leave its older years alone |
 | Gandhar Oil | Lubricants & Greases | From July 2023 |
-| Panama Petrochem | Lubricants & Greases | From April 2015 |
 | Agarwal Industrial | Bitumen | From October 2025. Its older results are on Google Drive, which we leave alone |
 
 - **A company is added only after somebody has read what its site says about copying**, and found no rule against it. We do not use NSE.
@@ -202,7 +201,7 @@ The `companies` feed saves what oil and gas companies file on their own sites, a
 - **Company-only and group figures are separate.** Periods are named by their months, because companies' years differ.
 - **Units are kept as printed**: crore, lakh or million rupees. A company that changes its unit has a row in each.
 - **Each file is asked for once.** The lists of filings are saved every day. Reading the scans of the first run takes over an hour. A run stops after 30 minutes like every feed, and the next one goes on from there; `--history` adds the older annual reports.
-- **A site that refuses us is left alone** for the rest of the run, and the other companies go on.
+- **A site that refuses us is left alone** for the rest of the run, and the other companies go on. If it keeps refusing, we take it out: Panama Petrochem was dropped on 29 Dec 2026, because it answered 406 every time. So was CPCL's presentation, which only ever answered 500.
 - **`known_on_basis` is `from filing date`**: the date on the company's letter to the exchange, or the day the results were signed. `first_seen_at` is when we downloaded it.
 - **Sales volumes are not collected.**
 

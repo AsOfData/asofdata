@@ -8,7 +8,7 @@ import requests
 
 from openbb_vahan import company_feed, company_results, polite
 from openbb_vahan.client import IST
-from openbb_vahan.company_feed import COMPANIES, CompanyError, annual_reports, results
+from openbb_vahan.company_feed import COMPANIES, CompanyError, annual_reports, dated_results, results
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.ppac_feed import PPAC
 from pdf_maker import pdf, words
@@ -32,21 +32,21 @@ GANDHAR = """<div><span>Financial Results for the Quarter and Year ended March 3
 <a href="https://gandharoil.com/wp-content/uploads/2025/02/b.pdf"><span>View PDF File</span></a>
 <div>Gandhar Shippings F.Y. 2024-25 Audit Report</div>
 <a href="https://gandharoil.com/wp-content/uploads/2025/07/c.pdf"><span>View PDF File</span></a>"""
-PANAMA = """<button>Consolidated Report</button><ul>
+BY_KIND = """<button>Consolidated Report</button><ul>
 <li><div>Consolidated Un-Audited Financial Results for the Quarter/ Half Year Ended September 30, 2026</div>
-<a href="https://panamapetro.com/uploads/documents/1.pdf">View</a></li>
+<a href="https://company.example/uploads/documents/1.pdf">View</a></li>
 <li><div>Disclosure of Related Party Transactions for the half year ended 31st March, 2020</div>
-<a href="https://panamapetro.com/uploads/documents/2.pdf">View</a></li></ul><button>Standalone Report</button><ul>
+<a href="https://company.example/uploads/documents/2.pdf">View</a></li></ul><button>Standalone Report</button><ul>
 <li><div>Standalone Un-Audited Financial Results for the Quarter December 31, 2025</div>
-<a href="https://panamapetro.com/uploads/documents/3.pdf">View</a></li></ul>
-<button>Newspaper Clippings</button><li><div>29 May 2026</div><a href="https://panamapetro.com/uploads/documents/4.pdf">View</a></li>"""
+<a href="https://company.example/uploads/documents/3.pdf">View</a></li></ul>
+<button>Newspaper Clippings</button><li><div>29 May 2026</div><a href="https://company.example/uploads/documents/4.pdf">View</a></li>"""
 AGARWAL = """<h5>2026-27</h5><h6>Q2</h6><ul><li><a href="https://aicltd.in/wp-content/uploads/2026/11/Outcome-of-Board-Meeting.pdf">Outcome
 of Board Meeting</a></li><li><a href="https://aicltd.in/wp-content/uploads/2026/11/Notice.pdf">Notice of Board Meeting</a></li></ul>
 <h5>2025-26</h5><h6>Q4</h6><a href="https://aicltd.in/wp-content/uploads/2026/05/Outcome-of-BM.pdf">Outcome of BM</a>
 <h6>Q1</h6><a href="https://drive.google.com/file/d/1/view">Outcome FS June2025</a>
 <a href="https://elsewhere.example/Outcome.pdf">Outcome of Board Meeting</a>
 <h5>Corporate Action</h5><a href="https://aicltd.in/wp-content/uploads/2026/03/Outcome_Other.pdf">Outcome of Board Meeting</a>"""
-PAGES = {"Veedol": VEEDOL, "Gandhar Oil": GANDHAR, "Panama Petrochem": PANAMA, "Agarwal Industrial": AGARWAL}
+PAGES = {"Veedol": VEEDOL, "Gandhar Oil": GANDHAR, "Agarwal Industrial": AGARWAL}
 ORDER = list(FEEDS)  # before other tests put their own in and out
 TODAY = datetime(2026, 12, 27, 20, tzinfo=IST)
 
@@ -96,7 +96,6 @@ def test_a_day_looks_at_the_list_and_every_filing_oldest_first(site):
     assert tables[0] == ("CPCL list of filings", 20261227)
     assert [number // 10000 for name, number in tables if name == "CPCL"] == [202601, 202604, 202607]
     assert [number // 10000 for name, number in tables if name == "CPCL yearly report"] == [2024, 2025]
-    assert [number // 10000 for name, number in tables if name == "CPCL presentation"] == [202612]
 
 
 def test_the_history_has_every_annual_report(site):
@@ -123,7 +122,7 @@ def test_a_filing_is_read_for_its_quarter(site, monkeypatch):
     assert reading.address == f"{FILES}/2026/10/Q2.pdf"
 
 
-@pytest.mark.parametrize("name", ["CPCL list of filings", "CPCL yearly report", "CPCL presentation"])
+@pytest.mark.parametrize("name", ["CPCL list of filings", "CPCL yearly report"])
 def test_other_documents_are_saved(site, name):
     table = next(t for t in FEEDS["companies"].tables(TODAY) if t[0] == name)
     if name == "CPCL yearly report":
@@ -133,10 +132,9 @@ def test_other_documents_are_saved(site, name):
     assert len(kept) == 1
 
 
-@pytest.mark.parametrize("name", ["CPCL yearly report", "CPCL presentation"])
-def test_a_page_in_place_of_a_document_is_not_taken_for_it(site, name):
+def test_a_page_in_place_of_a_document_is_not_taken_for_it(site):
     """Else it would count as saved, and the document would never be asked for again."""
-    table = next(t for t in FEEDS["companies"].tables(TODAY) if t[0] == name)
+    table = next(t for t in FEEDS["companies"].tables(TODAY) if t[0] == "CPCL yearly report")
     site.answers[company_feed.listed()[table][0]] = "<html>Under maintenance</html>"
     kept = []
     with pytest.raises(CompanyError, match="not a PDF"):
@@ -157,8 +155,8 @@ def test_a_company_that_refuses_is_asked_once(site, status):
 def test_a_company_that_refuses_does_not_stop_the_others(site):
     site.refused = "veedol"
     tables = FEEDS["companies"].tables(TODAY)
-    assert {name for name, _ in tables if " " not in name.replace("Gandhar Oil", "G").replace("Panama Petrochem", "P")
-            .replace("Agarwal Industrial", "A")} == {"CPCL", "Gandhar Oil", "Panama Petrochem", "Agarwal Industrial"}
+    assert {name for name, _ in tables if " " not in name.replace("Gandhar Oil", "G")
+            .replace("Agarwal Industrial", "A")} == {"CPCL", "Gandhar Oil", "Agarwal Industrial"}
     assert [name for name, _ in tables if name.startswith("Veedol")] == ["Veedol list of filings"]
 
 
@@ -176,7 +174,7 @@ def test_a_page_that_changed_is_kept_and_does_not_stop_the_others(site):
     site.answers[COMPANIES["Veedol"].results] = "<html>New design</html>"
     tables = FEEDS["companies"].tables(TODAY)
     assert ("Veedol list of filings", 20261227) in tables
-    assert any(name == "Panama Petrochem" for name, _ in tables)
+    assert any(name == "Gandhar Oil" for name, _ in tables)
     kept = []
     with pytest.raises(CompanyError, match="no results"):
         FEEDS["companies"].fetch("Veedol list of filings", 20261227, kept.append)
@@ -186,7 +184,6 @@ def test_a_page_that_changed_is_kept_and_does_not_stop_the_others(site):
 @pytest.mark.parametrize(("name", "expected"), [
     ("Veedol", [(date(2026, 4, 1), "Q1.pdf", 2), (date(2026, 7, 1), "Q2.pdf", 2)]),
     ("Gandhar Oil", [(date(2024, 10, 1), "b.pdf", 2), (date(2026, 1, 1), "a.pdf", 2)]),
-    ("Panama Petrochem", [(date(2025, 10, 1), "3.pdf", "standalone"), (date(2026, 7, 1), "1.pdf", "consolidated")]),
     ("Agarwal Industrial", [(date(2026, 1, 1), "Outcome-of-BM.pdf", 2), (date(2026, 7, 1), "Outcome-of-Board-Meeting.pdf", 2)]),
 ])
 def test_each_companys_results_are_found_with_their_quarter(site, monkeypatch, name, expected):
@@ -198,6 +195,19 @@ def test_each_companys_results_are_found_with_their_quarter(site, monkeypatch, n
         FEEDS["companies"].fetch(*table, lambda content: None)
     assert asked == [(name, quarter, kinds, False) for quarter, _, kinds in expected]
     assert [address.rsplit("/", 1)[1] for address in site.asked[-len(expected):]] == [file for _, file, _ in expected]
+
+
+def test_a_company_may_file_the_groups_results_by_themselves():
+    assert [(quarter, address.rsplit("/", 1)[1], kinds) for quarter, address, kinds in dated_results(BY_KIND)] == [
+        (date(2026, 7, 1), "1.pdf", ("consolidated",)), (date(2025, 10, 1), "3.pdf", ("standalone",))]
+
+
+def test_sources_that_refused_us_or_never_answered_are_not_asked(site):
+    """Panama Petrochem answered 406 and CPCL's presentation 500, every time until they were dropped on 29 Dec 2026."""
+    tables = FEEDS["companies"].tables(TODAY)
+    assert not [name for name, _ in tables if name.startswith("Panama") or name.endswith("presentation")]
+    assert not [address for address in site.asked if "panama" in address or "pms.cpcl" in address]
+    assert set(FEEDS["companies"].page["companies"]) == set(COMPANIES)
 
 
 def test_a_yearly_report_gives_promises_for_a_person_to_approve(site):
@@ -219,7 +229,7 @@ def test_a_yearly_report_that_cannot_be_opened_is_an_error(site):
 
 def test_each_smaller_company_says_which_fuel_it_sells():
     assert FEEDS["companies"].sells == {
-        "Veedol": "Lubricants & Greases", "Gandhar Oil": "Lubricants & Greases", "Panama Petrochem": "Lubricants & Greases",
+        "Veedol": "Lubricants & Greases", "Gandhar Oil": "Lubricants & Greases",
         "Agarwal Industrial": "Bitumen"}
 
 

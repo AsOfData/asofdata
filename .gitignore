@@ -10,6 +10,8 @@ ARCHITECTURE.md
 mockup/
 
 # Collected data does not belong in the repo
+/lab/data/
+/lab/results/
 /data/
 
 # Made by the checks

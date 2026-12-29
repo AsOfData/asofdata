@@ -13,6 +13,7 @@ Team members: the project plan is not in this public repo. Ask the founder for `
 | `CLAUDE.md` | Rules Claude Code follows in this repo. They apply to us too |
 | `openbb_vahan/` | The plugin: Vahan client, API endpoint, maker-to-company map, daily collector and its schedule, sector dashboard |
 | `dashboard/` | The first one-page dashboard. Reads Vahan live, and needs the plugin's API running |
+| [`lab/`](lab/README.md) | A page for testing ideas on our data and share prices, in plain English, with Microsoft Qlib. It has its own setup |
 | `tests/` | Tests for the plugin, on saved data |
 | `ci/`, `.github/`, `pyproject.toml` | The checks that run on GitHub, and their settings |
 | `.githooks/` | Checks on commit email and push address, on your PC |
@@ -74,6 +75,7 @@ If the wrong email gets into a merge, the check fails on `main` after the merge.
 |---|---|
 | `lint` | Code style, with ruff, and the dashboard page's tests |
 | `test` | Types (mypy), security (bandit), tests with coverage, and that OpenBB builds with our command. On Ubuntu and Windows |
+| `lab` | The test lab: its tests on made-up data, types and security |
 | `data-checks` | The company map is valid, and `probe_export.xlsx` has not changed |
 | `repo-checks` | Commit emails, and no secrets in any commit |
 | `ready-to-merge` | Passes only if all of the above passed |

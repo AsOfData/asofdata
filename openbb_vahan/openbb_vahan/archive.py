@@ -22,6 +22,11 @@ def table_name(source: str, known_month: str, snapshot_id: str) -> str:
     return f"table/source={source}/known_month={known_month}/{snapshot_id}.parquet"
 
 
+def is_wrong_half(kind: str, period: str) -> bool:
+    """Half years end in September. Until 29 Dec 2026 some scans' headings were misread, and gave others."""
+    return kind == "half year" and period[5:7] != "04"
+
+
 def exports_folder(source: str) -> str:
     """Where a feed's JSON and Excel files belong, as a path inside the archive."""
     return f"exports/{source}"

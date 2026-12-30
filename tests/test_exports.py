@@ -318,6 +318,14 @@ def test_an_older_filing_read_later_does_not_replace_a_newer_one(day, tmp_path):
     assert [(e["version"], e["value"]) for e in entries(tmp_path)] == [(1, 5), (2, 6)]
 
 
+def test_a_number_we_had_from_a_later_filing_keeps_the_day_we_first_had_it(day, tmp_path):
+    """The older filing, read later, only shows that the number was known earlier."""
+    filed(day, 20, 5, 9, (10, 22))
+    filed(day, 21, 5, 6, (7, 23))
+    [entry] = entries(tmp_path)
+    assert (entry["known_at"][:10], entry["first_seen_at"][:10]) == ("2026-07-23", "2026-12-20")
+
+
 def test_a_half_year_is_named_by_its_months(day, tmp_path):
     """Companies' years differ, so a name such as Q2 would mean different months."""
     filed(day, 20, 5, 9, (10, 22), start=date(2026, 4, 1), frequency="H")

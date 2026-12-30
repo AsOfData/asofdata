@@ -114,6 +114,7 @@ class Reading:
     needs_review: list[str] = field(default_factory=list)  # parts that a person must look at, and why
     drafts: list[Draft] = field(default_factory=list)
     decision: dict[str, Any] | None = None  # what a person decided about a draft
+    again: bool = False  # whether this is another reading of a file we had already read
 
 
 @dataclass(frozen=True)
@@ -152,6 +153,7 @@ class Feed:
     wait: float = 30  # seconds between tries
     measures: dict[str, Measure] = field(default_factory=dict)  # for each breakdown that is not as described above
     history: Callable[[datetime], list[Table]] | None = None  # every table there is, for a first run with --history
+    reread: Callable[[str, int, bytes], Reading] | None = None  # reads a saved original again; see reread.py
     recover: Callable[[datetime], list[Table]] | None = None  # old reports, saved once with --recover
     recover_limit: float = 6 * 60 * 60  # seconds for those; a run that stops here goes on at the next
     # What a breakdown's row is. A feed that has this gets JSON and Excel files after each run.

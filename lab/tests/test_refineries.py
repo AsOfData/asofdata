@@ -1,5 +1,3 @@
-import json
-
 import pandas as pd
 import pytest
 
@@ -93,21 +91,30 @@ def test_it_uses_no_future():
     assert uses_no_future(refinery_growth(raw), prices())
 
 
-def test_it_reads_every_year_of_the_collectors_files(tmp_path):
-    folder = tmp_path / "exports" / "ppac" / "crude_processed"
-    folder.mkdir(parents=True)
-    (folder / "2024-25.json").write_text(json.dumps([YEAR_BEFORE]), encoding="utf-8")
-    (folder / "2025-26.json").write_text(json.dumps([figure("2026-01", 110, "2026-02-19")]), encoding="utf-8")
-    assert load_refineries(tmp_path)["period"].tolist() == ["2025-01", "2026-01"]
+class Data:
+    """What the collector has: PPAC's figures, if it has that feed."""
+
+    def __init__(self, *figures):
+        self.feeds, self.figures = [{"id": "ppac"}] if figures else [], figures
+
+    def values(self, feed, name):
+        assert (feed, name) == ("ppac", "crude_processed")
+        found = table(*self.figures)
+        return found.assign(known_at=pd.to_datetime(found["known_at"], utc=True).dt.tz_convert("Asia/Kolkata"), extra=1)
 
 
-def test_an_archive_without_oil_and_gas_has_none(tmp_path):
-    assert load_refineries(tmp_path).empty
+def test_the_collected_figures_give_the_same_growth():
+    raw = load_refineries(Data(YEAR_BEFORE, figure("2026-01", 110, "2026-02-19")))
+    assert seen(raw).first_valid_index() == pd.Timestamp("2026-02-20")
+
+
+def test_without_oil_and_gas_there_are_no_figures():
+    assert load_refineries(Data()).empty
 
 
 @pytest.mark.parametrize(("figures", "columns"), [([], ["average_200d"]), ([YEAR_BEFORE], ["average_200d", COLUMN])])
-def test_the_signal_is_offered_only_if_the_archive_has_its_figures(monkeypatch, figures, columns):
+def test_the_signal_is_offered_only_if_we_have_its_figures(monkeypatch, figures, columns):
     from lab import real
-    monkeypatch.setattr(real, "vahan", lambda: real.average_distance(200))
-    monkeypatch.setattr(real, "load_refineries", lambda archive: table(*figures))
-    assert list(dict.fromkeys(column for plugin in real.plugins() for column in plugin.columns)) == columns
+    monkeypatch.setattr(real, "vahan", lambda data: real.average_distance(200))
+    monkeypatch.setattr(real, "load_refineries", lambda data: table(*figures))
+    assert list(dict.fromkeys(column for plugin in real.plugins(None) for column in plugin.columns)) == columns

@@ -110,6 +110,16 @@ function showModels(found) {
     h('p', { class: 'quiet' }, `Scored from ${day(from)} to ${day(to)}, which the models never saw. They learned on ${found.periods.train[0].slice(0, 4)} to ${found.periods.train[1].slice(0, 4)}. Each held ${found.hold} shares and replaced up to ${found.swap} a day. Order score: 0 is chance and 1 is perfect; 0.03 to 0.05 is already good for daily share prices. Run on ${found.ran}.`))
 }
 
+function showFeeds(feeds) {
+  const withData = feeds.filter((f) => f.tables.length)
+  const seen = (f) => f.last_collected ? new Date(f.last_collected).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' }) : 'not collected yet'
+  $('feeds').replaceChildren(
+    h('p', {}, `${feeds.length} feeds, ${withData.length} with data. Read from our private Hugging Face dataset when this page's program started.`),
+    table(['Feed', 'Tables', 'Companies', 'From', 'To', 'Last collected (IST)'], feeds.map((f) => [
+      `${f.number} · ${f.name}`, String(f.tables.length), String(f.companies.length), f.first ? day(f.first) : '\u2013', f.last ? day(f.last) : '\u2013', seen(f)])),
+    h('p', { class: 'quiet' }, 'Being listed here does not make a feed a signal. The signals you can test are in the form above.'))
+}
+
 const form = $('idea')
 const choices = await ask('/api/choices')
 $('reader').textContent = choices.assistant.name
@@ -117,6 +127,7 @@ $('company').textContent = choices.assistant.company
 form.signal.append(...choices.signals.map((c) => h('option', { value: c.column }, c.label)))
 if (choices.signals.some((c) => c.column === 'vahan_growth_3m')) form.signal.value = 'vahan_growth_3m'
 form.end.value = form.end.max = form.start.max = choices.last
+showFeeds(choices.feeds)
 const about = () => {
   const c = choices.signals.find((x) => x.column === form.signal.value)
   $('about').textContent = `${c.about}. Covers ${c.shares} shares, from ${day(c.first)}.`

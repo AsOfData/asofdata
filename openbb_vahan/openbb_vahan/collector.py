@@ -15,7 +15,6 @@ Run it with: python -m openbb_vahan.collector --data-dir PATH
 from __future__ import annotations
 
 import argparse
-import calendar
 import io
 import json
 import logging
@@ -24,8 +23,9 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import date, datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -33,12 +33,12 @@ import pyarrow as pa  # type: ignore[import-untyped]
 import pyarrow.parquet as pq  # type: ignore[import-untyped]
 from keyring.errors import KeyringError
 
-from openbb_vahan import notify
+from openbb_vahan import catalogue, notify
 from openbb_vahan.archive import ArchiveError, save_raw, table_name, write_once
 from openbb_vahan.client import IST
 from openbb_vahan.drafts import as_record
 from openbb_vahan.exports import export
-from openbb_vahan.feed import Count, Feed, Keep, Reading, SourceRefused, Table
+from openbb_vahan.feed import Count, Feed, Keep, Reading, SourceRefused, Table, period_end
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import UploadError, upload
 from openbb_vahan.joined import join_months
@@ -74,20 +74,6 @@ SCHEMA = pa.schema([
 DECIMAL_SCHEMA = SCHEMA.set(SCHEMA.get_field_index("value"), pa.field("value", pa.decimal128(DIGITS, PLACES)))
 
 
-def _period_end(frequency: str, start: date) -> date:
-    """The last day of the period that starts on this day."""
-    if frequency == "D":
-        return start
-    if start.day != 1 or (frequency == "Q" and start.month % 3 != 1):
-        raise ValueError(f"{start} does not start a period")
-    if frequency == "A":  # a year can start in any month, as financial years do
-        return start.replace(year=start.year + 1) - timedelta(days=1)
-    months = {"M": 1, "Q": 3, "H": 6}[frequency]
-    years, month = divmod(start.month + months - 2, 12)
-    year = start.year + years
-    return date(year, month + 1, calendar.monthrange(year, month + 1)[1])
-
-
 def _is_exact(value: object, decimals: bool) -> bool:
     """Whether the table can hold this number without changing it. Parquet itself would cut 1.5 to 1."""
     if type(value) is int:
@@ -103,7 +89,7 @@ def _to_rows(feed: Feed, dimension: str, counts: list[Count], asked: datetime, *
     rows = []
     for count in counts:
         frequency = count.frequency or measure.frequency
-        end = _period_end(frequency, count.period_start)
+        end = period_end(frequency, count.period_start)
         if count.period_start > asked.date():
             continue
         if not _is_exact(count.value, feed.decimals):
@@ -303,6 +289,23 @@ def _left_behind(args: argparse.Namespace, feed: Feed) -> list[Feed]:
             if other.beside and other.beside.id == feed.id and args.feed and name not in args.feed]
 
 
+def _send(message: EmailMessage) -> bool:
+    """Whether the email went out."""
+    try:
+        notify.send(message)
+    except (OSError, ValueError, KeyringError, notify.EmailNotSet) as e:  # SMTP errors are OSErrors
+        print(f"EMAIL NOT SENT: {type(e).__name__}: {e}", file=sys.stderr)
+        return False
+    return True
+
+
+def _is_news(feed: Feed, results: list[dict[str, Any]], outcome: dict[str, Any]) -> bool:
+    """Whether a run brought more than another look at what we had."""
+    if feed.once:
+        return any(r["error"] is None and not feed.is_look(r["dimension"]) for r in results)
+    return bool(results) and outcome.get("values") != notify.NOTHING_NEW
+
+
 def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: list[Table],
             results: list[dict[str, Any]], stopped: str | None = None) -> int:
     """Upload what was saved, then print and email how the run went. Returns the exit code."""
@@ -337,6 +340,11 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
             # The numbers are safe, and the next run makes the files again.
             outcome["values_error"] = f"{type(e).__name__}: {e}"
             print(f"JSON AND EXCEL NOT MADE: {outcome['values_error']}", file=sys.stderr)
+    try:
+        catalogue.write(args.data_dir, feed)
+    except (ArchiveError, OSError, ValueError, KeyError, TypeError) as e:  # the numbers are safe, as above
+        print(f"CATALOGUE NOT MADE: {type(e).__name__}: {e}", file=sys.stderr)
+        outcome.setdefault("values_error", f"the catalogue: {type(e).__name__}: {e}")
     stored = [f"This PC: {args.data_dir.resolve()}"]
     if args.hf_dataset:
         try:
@@ -349,13 +357,12 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
             outcome["upload_error"] = str(e)
             print(f"UPLOAD FAILED: {e}", file=sys.stderr)
 
-    emailed = True
-    try:
-        notify.send(notify.build_report(feed.name, started, datetime.now(IST), tables, results, stopped,
-                                        stored=stored, **outcome))
-    except (OSError, ValueError, KeyringError, notify.EmailNotSet) as e:  # SMTP errors are OSErrors
-        emailed = False
-        print(f"EMAIL NOT SENT: {type(e).__name__}: {e}", file=sys.stderr)
+    if args.one_email:
+        args.told[feed.id] = notify.Told(tables, results, stopped, _is_news(feed, results, outcome), **outcome)
+        emailed = True
+    else:
+        emailed = _send(notify.build_report(feed.name, started, datetime.now(IST), tables, results, stopped,
+                                            stored=stored, **outcome))
 
     if failed or stopped is not None:
         return 1
@@ -366,10 +373,14 @@ def _finish(args: argparse.Namespace, feed: Feed, started: datetime, tables: lis
     return 0 if emailed else 2
 
 
-def not_saved(root: Path, feed: Feed, tables: list[Table]) -> list[Table]:
-    """The files that are not in the archive yet, with those that arrived but could not be read at the end."""
+def not_saved(root: Path, feed: Feed, tables: list[Table], since: datetime) -> list[Table]:
+    """The files that are not in the archive yet, with those that arrived but could not be read at the end.
+
+    since: a list of files counts only if we looked at it after this, because a source can add to it any time.
+    """
     records = [json.loads(text) for text in saved_records(root, feed.id).values()]
-    saved = {(record["dimension"], record["year"]) for record in records if record["error"] is None}
+    saved = {(record["dimension"], record["year"]) for record in records if record["error"] is None
+             and (not feed.is_look(record["dimension"]) or datetime.fromisoformat(record["known_at"]) >= since)}
     arrived = {(record["dimension"], record["year"]) for record in records if record["sha256"]}
     return sorted((table for table in tables if table not in saved), key=lambda table: table in arrived)
 
@@ -384,13 +395,13 @@ def _run_feed(args: argparse.Namespace, feed: Feed) -> int:
     attempts = 1 if args.recover else None  # a large file that cannot be read will not read better at once
     try:
         if args.recover and feed.recover:
-            tables = not_saved(args.data_dir, feed, feed.recover(started))
+            tables = not_saved(args.data_dir, feed, feed.recover(started), started)
         else:
             tables = feed.tables(started)
         if args.history and feed.history:
             tables += [table for table in feed.history(started) if table not in tables]
         if feed.once and not args.recover:
-            tables = not_saved(args.data_dir, feed, tables)
+            tables = not_saved(args.data_dir, feed, tables, started)
         for table in tables:
             if time.monotonic() >= until:
                 shown = f"{limit / 60:g} minutes" if limit >= 60 else f"{limit:g} seconds"
@@ -424,8 +435,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="instead of today's tables, save old reports that a feed can read history from")
     parser.add_argument("--hf-dataset", metavar="OWNER/NAME",
                         help="private Hugging Face dataset to copy the archive to")
+    parser.add_argument("--one-email", action="store_true",
+                        help="for the morning run: send one email for all its feeds, not one for each")
     args = parser.parse_args(argv)
+    args.told = {}
 
+    started = datetime.now(IST)
     codes = []
     crashes: list[Exception] = []
     for name, feed in FEEDS.items():
@@ -437,6 +452,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"STOPPED {feed.name}: {type(e).__name__}: {e}", file=sys.stderr)
             log.exception("%s stopped", feed.name)
             crashes.append(e)
+            if name not in args.told:
+                args.told[name] = notify.Told([], [], f"{type(e).__name__}: {e}")
+    if args.one_email:
+        morning = [feed for feed in FEEDS.values() if feed.run == "morning" or feed.id in args.told]
+        lines = [(feed.number, feed.name, args.told.get(feed.id)) for feed in sorted(morning, key=lambda feed: feed.number)]
+        if not _send(notify.build_summary(started, datetime.now(IST), lines)):
+            codes.append(2)
     if crashes:
         raise crashes[0]
     return next((code for code in (1, 3, 5, 2) if code in codes), 0)

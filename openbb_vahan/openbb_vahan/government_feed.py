@@ -110,8 +110,8 @@ def _describe(table: str, name: str) -> Item:
 
 
 GOVERNMENT = Feed(
-    id="government", name="Government statements", url=LIST_PAGE, metric="statements", unit="none", main=RELEASE,
+    id="government", number=3, name="Government statements", url=LIST_PAGE, metric="statements", unit="none", main=RELEASE,
     time_limit=10 * 60,  # a day takes two minutes; the history goes on at the next run
-    tables=_tables, fetch=_fetch, links=dict, page=load_page("government"), attempts=2, history=_history, once=True,
+    tables=_tables, fetch=_fetch, links=dict, page=load_page("government"), attempts=2, history=_history, once=True, looks=LIST,
     describe=_describe, workbook=False,
 )

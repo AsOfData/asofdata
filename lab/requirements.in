@@ -5,6 +5,8 @@ beautifulsoup4
 fastapi
 httpx
 httpx2
+huggingface_hub
+keyring
 mlflow<3.13  # newer ones do not work with this Qlib
 openai
 openpyxl

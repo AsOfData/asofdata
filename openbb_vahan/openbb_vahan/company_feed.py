@@ -259,10 +259,10 @@ def _reread(name: str, number: int, content: bytes) -> Reading:
 
 
 FILINGS = Feed(
-    id="companies", name="Company filings", url="https://www.cpcl.co.in", metric="results", unit="see each row",
+    id="companies", number=2, name="Company filings", url="https://www.cpcl.co.in", metric="results", unit="see each row",
     main="CPCL", tables=_tables, fetch=_fetch, links=dict, page=load_page("companies"), decimals=True, frequency="Q",
     measures={code: Measure("results as filed", "see each row", frequency="Q", url=company.results)
               for code, company in COMPANIES.items()},
     sells={code: company.sells for code, company in COMPANIES.items() if company.sells},
-    attempts=2, history=_everything, reread=_reread, once=True, describe=describe, workbook=False,
+    attempts=2, history=_everything, reread=_reread, once=True, looks=LIST, describe=describe, workbook=False,
 )

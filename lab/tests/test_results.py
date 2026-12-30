@@ -1,8 +1,11 @@
+from datetime import date
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from lab.results import by_year, equal_parts, finished, load_vahan, luck, summary
+from lab.collected import Copy
+from lab.results import by_year, equal_parts, load_vahan, luck, summary
 
 
 def returns(values):
@@ -29,10 +32,8 @@ def test_equal_parts_is_the_average_of_the_shares_traded_that_day():
     assert equal_parts(close).tolist() == pytest.approx([0, 0.1, 0.1])
 
 
-def test_only_finished_months_are_used_from_the_archive():
-    table = pd.DataFrame({"entity": ["A", "A"], "period_start": pd.to_datetime(["2026-11-01", "2026-12-01"]),
-                          "value": [5, 2], "is_period_complete": [True, False]})
-    assert finished(table).to_dict("records") == [{"name": "A", "month": pd.Timestamp("2026-11-01"), "value": 5}]
+def test_only_finished_months_are_used_from_the_archive(tmp_path):
+    assert vahan(tmp_path, {"2026-12-23": {"2026-11-01": 5, "2026-12-01": 2}}) == {"2026-11": (5, None)}
 
 
 def test_each_year_is_added_up_by_itself():
@@ -40,9 +41,67 @@ def test_each_year_is_added_up_by_itself():
     assert by_year(earned) == {"2024": pytest.approx(0.21), "2025": pytest.approx(-0.5)}
 
 
+class Copies:
+    """The daily copies of one Vahan table, as {the day it was collected: {month: registrations}}."""
+
+    def __init__(self, days):
+        self.days, self.read = {pd.Timestamp(f"{day}T20:00:00+05:30"): months for day, months in days.items()}, []
+
+    def copies(self, feed, table):
+        assert (feed, table) == ("vahan", "maker")
+        return [Copy(str(day), day, int(next(iter(months))[:4])) for day, months in self.days.items()]
+
+    def table(self, copy):
+        self.read.append(copy)
+        months = self.days[copy.known_at]
+        ends = [pd.Timestamp(month) + pd.offsets.MonthEnd(1) for month in months]
+        return pd.DataFrame({"entity": "A", "period_start": pd.to_datetime(list(months)), "value": list(months.values()),
+                             "is_period_complete": [end.tz_localize("Asia/Kolkata") < copy.known_at.normalize() for end in ends]})
+
+
+def vahan(tmp_path, days):
+    found = load_vahan(tmp_path, Copies(days))
+    return {f"{row.month:%Y-%m}": (row.value, None if pd.isna(row.known) else f"{row.known:%Y-%m-%d}") for row in found.itertuples()}
+
+
 def test_says_when_this_years_vahan_data_is_missing(tmp_path):
-    with pytest.raises(FileNotFoundError, match="ASOFDATA_ARCHIVE"):
-        load_vahan(tmp_path, tmp_path)
+    with pytest.raises(FileNotFoundError, match="no Vahan tables"):
+        load_vahan(tmp_path, Copies({}))
+
+
+def test_a_month_is_the_number_that_was_known_on_the_tenth_of_the_next(tmp_path):
+    """Later corrections are left out, because a test on that day could not have seen them."""
+    found = vahan(tmp_path, {"2027-01-31": {"2027-01-01": 3}, "2027-02-02": {"2027-01-01": 100},
+                             "2027-02-09": {"2027-01-01": 120}, "2027-02-20": {"2027-01-01": 130, "2027-02-01": 9}})
+    assert found == {"2027-01": (120, "2027-02-10")}
+
+
+def test_a_month_first_seen_after_the_tenth_counts_from_the_day_it_was_seen(tmp_path):
+    found = vahan(tmp_path, {"2027-01-20": {"2027-01-01": 50}, "2027-02-15": {"2027-01-01": 125}, "2027-02-16": {"2027-01-01": 126}})
+    assert found == {"2027-01": (125, "2027-02-15")}
+
+
+def test_a_month_from_before_the_collecting_began_has_no_day(tmp_path):
+    """Nobody saved what was known then, so nobody can say it."""
+    found = vahan(tmp_path, {"2026-12-23": {"2026-10-01": 70, "2026-11-01": 80}, "2026-12-30": {"2026-10-01": 71, "2026-11-01": 81}})
+    assert found == {"2026-10": (71, None), "2026-11": (81, None)}
+
+
+def test_an_older_year_comes_from_the_files_here_without_a_day(tmp_path):
+    pd.DataFrame({"name": ["A"], "month": [pd.Timestamp("2024-05-01")], "value": [7]}).to_parquet(tmp_path / "maker-2024.parquet")
+    assert vahan(tmp_path, {"2026-12-23": {"2026-11-01": 80}}) == {"2024-05": (7, None), "2026-11": (80, None)}
+
+
+def test_older_files_with_plain_dates_fit_the_newer_months(tmp_path):
+    pd.DataFrame({"name": ["A"], "month": [date(2024, 5, 1)], "value": [7]}).to_parquet(tmp_path / "maker-2024.parquet")
+    found = load_vahan(tmp_path, Copies({"2027-02-09": {"2027-01-01": 120}}))
+    assert found["month"].tolist() == [pd.Timestamp("2024-05-01"), pd.Timestamp("2027-01-01")]
+
+
+def test_only_the_copies_that_are_used_are_downloaded(tmp_path):
+    many = Copies({f"2027-02-{day:02}": {"2027-01-01": day} for day in range(1, 28)})
+    load_vahan(tmp_path, many)
+    assert [copy.known_at.day for copy in many.read] == [10]
 
 
 def market(best):

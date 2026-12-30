@@ -99,7 +99,7 @@ def _describe(table: str, name: str) -> Item:
 
 
 PPAC = Feed(
-    id="ppac", name="PPAC", url=SITE, metric="oil and gas", unit="see each table", main="crude_processed",
+    id="ppac", number=4, name="PPAC", url=SITE, metric="oil and gas", unit="see each table", main="crude_processed",
     tables=_tables, fetch=_fetch, links=dict, page=load_page("ppac"), decimals=True,
     measures={**{name: table.measure for name, table in REPLIES.items()},
               **{name: file.measure for name, file in FILES.items()},

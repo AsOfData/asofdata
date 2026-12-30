@@ -11,7 +11,7 @@ import pytest
 from archive_maker import FLIGHTS
 from openbb_vahan import collector, notify
 from openbb_vahan.collector import collect, main
-from openbb_vahan.feed import Count
+from openbb_vahan.feed import RUNS, Count
 from openbb_vahan.feeds import FEEDS
 
 TWO_TABLES = [("airline", 2026), ("airport", 2026)]
@@ -122,6 +122,7 @@ def test_a_limit_that_makes_no_sense_is_refused(changes):
         replace(FLIGHTS, **changes)
 
 
-def test_the_limits_of_all_feeds_fit_in_the_time_windows_allows():
-    """The scheduled task is stopped after two hours, which would cost the last feeds their report."""
-    assert sum(feed.time_limit for feed in FEEDS.values()) <= 100 * 60
+@pytest.mark.parametrize("run", RUNS)
+def test_the_limits_of_all_feeds_of_a_run_fit_in_the_time_it_has(run):
+    """Windows stops the evening's task after two hours, which would cost the last feeds their report."""
+    assert sum(feed.time_limit for feed in FEEDS.values() if feed.run == run) <= 100 * 60

@@ -15,6 +15,7 @@ PERIODS = {"train": ("2017-01-02", "2022-12-30"), "valid": ("2023-01-02", "2023-
 
 if __name__ == "__main__":
     models = sys.argv[1:] or ["Linear", "LightGBM"]
+    collected = real.collected()
     prices = real.prices()
     store = real.DATA / "qlib-models"
     engine.write_store(prices, store)
@@ -26,7 +27,7 @@ if __name__ == "__main__":
     del parts
     signals = signals[signals.index.get_level_values("datetime") >= PERIODS["train"][0]]
     label = engine.features([engine.LABEL], ["label"], shares)["label"].reindex(signals.index)
-    vahan = real.vahan()
+    vahan = real.vahan(collected)
     ours = build(prices, [vahan]).reindex(signals.index).astype("float32")
     group = sorted(ours.dropna(how="all").index.unique("instrument"))
     print(len(shares), "shares,", len(signals), "rows,", len(group), "with our data", flush=True)

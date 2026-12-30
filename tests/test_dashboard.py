@@ -69,6 +69,7 @@ def test_feed_list_describes_each_feed_and_what_it_holds(site):
     assert set(feeds) == {*FEEDS, "flights"}
     assert (vahan["id"], vahan["name"], vahan["status"]["collections"]) == ("vahan", "Vehicle registrations", 2)
     assert (flights["id"], flights["status"]["collections"]) == ("flights", 1)
+    assert (vahan["number"], flights["number"]) == (1, 90)
 
 
 def test_a_damaged_feed_does_not_hide_the_others(site, root):

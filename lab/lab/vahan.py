@@ -1,7 +1,7 @@
 """Vahan as a plug-in: how fast each listed vehicle maker's registrations grow.
 
-Past months are today's revised numbers, because our daily copies start in December 2026. A month is used only after
-the 10th of the next one, which is a cautious guess at when it was public.
+A month is used only after the 10th of the next one, as the number that was known then. Our daily copies start in
+December 2026, so nobody can say what was known of the months before: those are today's revised numbers.
 """
 
 from __future__ import annotations
@@ -61,9 +61,12 @@ def signals(months: pd.DataFrame, links: pd.DataFrame) -> pd.DataFrame:
 
 
 def registrations(raw: pd.DataFrame, links: pd.DataFrame) -> Plugin:
-    """raw: finished months only, as name, month and value."""
+    """raw: finished months only, as name, month and value, and the day that a number was known if somebody can say it."""
     monthly = signals(company_months(raw, links), links).reset_index()
     monthly["known"] = monthly["month"] + pd.DateOffset(months=1) + KNOWN_AFTER
+    if "known" in raw:
+        seen = raw.groupby("month")["known"].max()
+        monthly["known"] = monthly[["known"]].assign(seen=monthly["month"].map(seen)).max(axis="columns")
     monthly = monthly.rename(columns={"nse_symbol": "instrument"}).sort_values("known")
 
     def make(prices: pd.DataFrame) -> pd.DataFrame:
@@ -72,5 +75,6 @@ def registrations(raw: pd.DataFrame, links: pd.DataFrame) -> Plugin:
                                allow_exact_matches=False, tolerance=TOO_OLD)
         return joined.set_index(["datetime", "instrument"])[list(COLUMNS)]
 
-    return Plugin(name="vahan", version="1", columns=COLUMNS, make=make, labels=LABELS,
-                  about="Registrations against a year before. Past months are today's revised numbers")
+    return Plugin(name="vahan", version="2", columns=COLUMNS, make=make, labels=LABELS,
+                  about="Registrations against a year before. Months before December 2026 are today's revised numbers, "
+                        "because nobody saved what was known then")

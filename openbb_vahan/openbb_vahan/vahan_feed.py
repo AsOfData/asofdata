@@ -32,6 +32,6 @@ def _fetch(dimension: str, year: int, keep: Keep) -> list[Count]:
 
 
 VAHAN = Feed(
-    id="vahan", name="Vahan", url=REPORT_URL, metric="registrations", unit="vehicles", main="maker",
+    id="vahan", number=1, name="Vahan", url=REPORT_URL, metric="registrations", unit="vehicles", main="maker",
     tables=daily_tables, fetch=_fetch, links=maker_map, page=load_page("vahan"),
 )

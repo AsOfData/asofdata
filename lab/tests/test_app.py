@@ -13,6 +13,9 @@ from lab.plugins import Plugin
 SHARES = ["AAA", "BBB", "CCC", "DDD", "EEE"]
 
 
+FEEDS = [{"number": 1, "id": "cars", "name": "Cars", "last_collected": "2026-12-30T20:00:00+05:30"}]
+
+
 class FakeAssistant:
     def __init__(self):
         self.who = {"name": "Made-up", "company": "Nobody"}
@@ -34,7 +37,7 @@ def client(tmp_path_factory):
         {"some": p["close"][p.index.get_level_values("instrument").isin(["AAA", "BBB"])]}))
     engine.write_store(prices, root / "qlib")
     engine.start(root / "qlib")
-    lab = Lab(prices, close.xs("AAA", level="instrument"), [some, average_distance(20)], root / "results")
+    lab = Lab(prices, close.xs("AAA", level="instrument"), [some, average_distance(20)], root / "results", FEEDS)
     return TestClient(create_app(lab, FakeAssistant()), base_url="http://127.0.0.1")
 
 
@@ -48,6 +51,7 @@ def test_lists_what_can_be_tested(client):
     assert [(s["column"], s["version"], s["shares"]) for s in found["signals"]] == [("some", "3", 2), ("average_20d", "1", 5)]
     assert [s["label"] for s in found["signals"]] == ["some", "Price only: how far the price is above its own 20-day average"]
     assert found["last"] == "2025-07-11"
+    assert found["feeds"] == FEEDS
     assert found["assistant"] == {"name": "Made-up", "company": "Nobody"}
 
 

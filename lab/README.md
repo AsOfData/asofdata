@@ -50,6 +50,7 @@ Everything that gives a column for each day and share is a `Plugin` (`lab/plugin
 ## Keep in mind
 
 - Past Vahan months are today's revised numbers, not what was known then.
+- The oil and gas signal is there only if your archive has `exports/ppac`. It covers four refiners, from December 2022, so hold two at most. That is too few to prove much.
 - Only shares that still trade are here, and prices leave out dividends.
 - Trying many ideas finds some that look good by luck. The page counts how many you tried.
 - Nothing here is advice to buy or sell.

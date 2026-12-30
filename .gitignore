@@ -12,6 +12,7 @@ mockup/
 # Collected data does not belong in the repo
 /lab/data/
 /lab/results/
+/lab/*.zip
 /data/
 
 # Made by the checks

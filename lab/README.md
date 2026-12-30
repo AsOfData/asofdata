@@ -2,7 +2,7 @@
 
 A page on your own PC for testing ideas on our data and Indian share prices, with [Microsoft Qlib](https://github.com/microsoft/qlib). Ask in plain English, or fill in the form.
 
-- **Claude** turns the question into the settings of a test. It never works out a result.
+- **ChatGPT or Claude** turns the question into the settings of a test. It never works out a result.
 - **Qlib** runs the test, and trains the models.
 - Only this PC can open the page, because it has no login.
 
@@ -31,7 +31,16 @@ It holds the prices, all the Vahan months and the results of the last training. 
 | Vahan, 2015 to 2024 | `data/vahan` | Copy the folder, or run `fetch_vahan.py` once |
 | Vahan, this year and last | `D:\asofdata-archive` | The daily collector makes it. If yours is elsewhere, set `ASOFDATA_ARCHIVE` to that folder |
 
-**The assistant** needs a Claude Console account with credit, which is separate from claude.ai. Sign in with `ant auth login` (or set `ANTHROPIC_API_KEY`; ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart). Never put a key in a file here. Without it, the form still works. Questions are sent to Anthropic.
+**The assistant** works with ChatGPT or Claude. It uses ChatGPT if `OPENAI_API_KEY` is set, and Claude otherwise. The page says which one gets the question. Either needs an account with paid API credit, which is separate from a ChatGPT or claude.ai subscription. Never put a key in a file here. Without one, the form still works.
+
+- **ChatGPT:** make a key at https://platform.openai.com. In the PowerShell window where you run the page, type this before `serve.py`. It asks for the key without showing it, and forgets it when the window closes:
+
+  ```powershell
+  $key = Read-Host "Paste your key" -AsSecureString
+  $env:OPENAI_API_KEY = [Net.NetworkCredential]::new('', $key).Password
+  ```
+
+- **Claude:** sign in with `ant auth login`, or set `ANTHROPIC_API_KEY` the same way (ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart).
 
 ## Run
 

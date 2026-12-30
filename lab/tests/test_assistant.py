@@ -7,6 +7,7 @@ import httpx2
 import pytest
 
 from lab.assistant import Assistant, AssistantError
+from lab.assistant import Claude as Service
 
 CHOICES = {"signals": [
     {"column": "vahan_growth_3m", "label": "Vahan growth over 3 months", "about": "Registrations", "shares": 14,
@@ -36,7 +37,7 @@ def reply(found, stop="end_turn"):
 
 
 def test_a_question_becomes_the_settings_of_a_test():
-    found = Assistant(CHOICES, Claude(reply(READ))).read("Do fast growing vehicle makers do better?")
+    found = Assistant(CHOICES, Service(Claude(reply(READ)))).read("Do fast growing vehicle makers do better?")
     assert found["idea"] == {"signal": "vahan_growth_3m", "best": "high", "hold": 3, "cost": 0.2, "start": "2020-01-01",
                              "end": "2026-12-29"}
     assert found["understood"] == "Hold the 3 fastest growing makers."
@@ -45,7 +46,7 @@ def test_a_question_becomes_the_settings_of_a_test():
 
 def test_claude_can_only_choose_signals_we_have():
     claude = Claude(reply(READ))
-    Assistant(CHOICES, claude).read("anything")
+    Assistant(CHOICES, Service(claude)).read("anything")
     schema = claude.asked[0]["output_config"]["format"]["schema"]
     assert schema["properties"]["signal"]["enum"] == ["vahan_growth_3m", "average_200d", "none"]
     assert "Vahan growth over 3 months" in claude.asked[0]["system"]
@@ -55,18 +56,18 @@ def test_an_empty_account_is_named():
     problem = error(anthropic.BadRequestError, 400)
     problem.message = "Your credit balance is too low to access the Anthropic API."
     with pytest.raises(AssistantError, match="no credit"):
-        Assistant(CHOICES, Claude(problem)).read("anything")
+        Assistant(CHOICES, Service(Claude(problem))).read("anything")
 
 
 def test_what_cannot_be_tested_gets_an_answer_and_no_test():
     no = READ | {"can_test": False, "signal": "none", "answer": "We have no option prices."}
-    found = Assistant(CHOICES, Claude(reply(no))).read("Sell weekly NIFTY options?")
+    found = Assistant(CHOICES, Service(Claude(reply(no)))).read("Sell weekly NIFTY options?")
     assert found["idea"] is None and found["answer"] == "We have no option prices."
 
 
 def test_a_follow_up_is_read_with_the_test_before_it():
     claude = Claude(reply(READ))
-    Assistant(CHOICES, claude).read("now with 5 shares", before={"hold": 3, "signal": "vahan_growth_3m"})
+    Assistant(CHOICES, Service(claude)).read("now with 5 shares", before={"hold": 3, "signal": "vahan_growth_3m"})
     said = claude.asked[0]["messages"][0]["content"]
     assert "now with 5 shares" in said and '"hold": 3' in said
 
@@ -74,13 +75,13 @@ def test_a_follow_up_is_read_with_the_test_before_it():
 @pytest.mark.parametrize("wrong", [{"hold": 0}, {"cost": 50}, {"start": "last year"}, {"signal": "none"}])
 def test_settings_that_make_no_sense_are_not_used(wrong):
     with pytest.raises(AssistantError, match="another way"):
-        Assistant(CHOICES, Claude(reply(READ | wrong))).read("anything")
+        Assistant(CHOICES, Service(Claude(reply(READ | wrong)))).read("anything")
 
 
 @pytest.mark.parametrize("stop", ["max_tokens", "schema_enforcement_failed", "refusal"])
 def test_an_unfinished_reply_is_not_used(stop):
     with pytest.raises(AssistantError, match="another way"):
-        Assistant(CHOICES, Claude(reply(READ, stop))).read("anything")
+        Assistant(CHOICES, Service(Claude(reply(READ, stop)))).read("anything")
 
 
 def error(kind, status):
@@ -98,5 +99,5 @@ def error(kind, status):
 ])
 def test_a_problem_with_claude_is_told_in_plain_words(problem, says):
     with pytest.raises(AssistantError, match=says) as told:
-        Assistant(CHOICES, Claude(problem)).read("anything")
+        Assistant(CHOICES, Service(Claude(problem))).read("anything")
     assert "secret detail" not in str(told.value)

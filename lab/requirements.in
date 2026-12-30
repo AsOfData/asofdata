@@ -6,6 +6,7 @@ fastapi
 httpx
 httpx2
 mlflow<3.13  # newer ones do not work with this Qlib
+openai
 openpyxl
 pandas>=2.2,<3  # Qlib does not work with pandas 3
 pyarrow

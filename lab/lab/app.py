@@ -116,7 +116,7 @@ def create_app(lab: Lab, assistant: Assistant) -> FastAPI:
 
     @app.get("/api/choices")
     def choices() -> dict[str, Any]:
-        return lab.choices()
+        return lab.choices() | {"assistant": assistant.who}
 
     @app.post("/api/test")
     def test(idea: Idea) -> dict[str, Any]:

@@ -112,6 +112,8 @@ function showModels(found) {
 
 const form = $('idea')
 const choices = await ask('/api/choices')
+$('reader').textContent = choices.assistant.name
+$('company').textContent = choices.assistant.company
 form.signal.append(...choices.signals.map((c) => h('option', { value: c.column }, c.label)))
 if (choices.signals.some((c) => c.column === 'vahan_growth_3m')) form.signal.value = 'vahan_growth_3m'
 form.end.value = form.end.max = form.start.max = choices.last
@@ -152,7 +154,7 @@ form.addEventListener('submit', (event) => busy(event, async () => { $('read').h
 $('ask').addEventListener('submit', (event) => busy(event, async () => {
   $('read').hidden = true
   $('state').className = 'quiet'
-  $('state').textContent = 'Claude is reading your question.'
+  $('state').textContent = `${choices.assistant.name} is reading your question.`
   const found = await ask('/api/ask', { question: new FormData($('ask')).get('question'), before: last })
   $('state').textContent = ''
   $('read').replaceChildren(h('p', {}, found.idea ? found.understood : found.answer),

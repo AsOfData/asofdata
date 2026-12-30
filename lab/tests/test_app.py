@@ -14,6 +14,9 @@ SHARES = ["AAA", "BBB", "CCC", "DDD", "EEE"]
 
 
 class FakeAssistant:
+    def __init__(self):
+        self.who = {"name": "Made-up", "company": "Nobody"}
+
     def read(self, question, before=None):
         if question == "broken":
             raise AssistantError("Claude is busy.")
@@ -45,6 +48,7 @@ def test_lists_what_can_be_tested(client):
     assert [(s["column"], s["version"], s["shares"]) for s in found["signals"]] == [("some", "3", 2), ("average_20d", "1", 5)]
     assert [s["label"] for s in found["signals"]] == ["some", "Price only: how far the price is above its own 20-day average"]
     assert found["last"] == "2025-07-11"
+    assert found["assistant"] == {"name": "Made-up", "company": "Nobody"}
 
 
 def test_an_idea_gives_results_beside_the_plain_choices(client):

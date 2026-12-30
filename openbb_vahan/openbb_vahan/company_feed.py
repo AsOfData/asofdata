@@ -1,4 +1,4 @@
-"""Companies' own filings as a feed: the results of each quarter, annual reports and presentations.
+"""Companies' own filings as a feed: the results of each quarter, and annual reports.
 
 A company is in here only once somebody has read its site's terms and they allow this. Every file is asked for once.
 """
@@ -27,7 +27,7 @@ from openbb_vahan.quotes import promises
 PAUSE_SECONDS = 5  # before every question
 YEARS_OF_REPORTS = 2  # annual reports in a normal run; the rest come with --history
 # Annual reports were saved as "annual report" before promises were read from them. Another name reads them once more.
-LIST, REPORT, SLIDES = " list of filings", " yearly report", " presentation"
+LIST, REPORT = " list of filings", " yearly report"
 LAST_MONTHS = {"mar": 1, "jun": 4, "sep": 7, "dec": 10}  # the month a quarter ends in, and the one it began in
 
 
@@ -121,22 +121,19 @@ class Company(NamedTuple):
     results: str
     find: Callable[[str], list[Filing]]  # the results on that page
     annual_reports: str = ""
-    presentation: str = ""  # one address, whose file changes
     refiner: bool = False
     sells: str = ""  # PPAC's name for its main product
 
 
 # Before a company is added, somebody reads what its site says about copying. On 27 and 28 Dec 2026 none of these had a
-# rule against it, and nothing there blocked us.
+# rule against it. A site that refuses us is taken out: Panama Petrochem answered 406 each time, until 29 Dec 2026.
 LUBRICANTS = "Lubricants & Greases"
 COMPANIES = {
     "CPCL": Company("https://www.cpcl.co.in/investors/financials/financial-performance/", results,
-                    "https://www.cpcl.co.in/investors/financials/annual-reports/",
-                    "https://pms.cpcl.co.in/GemRequirements/OHCUBLE/Investor.pdf", refiner=True),
+                    "https://www.cpcl.co.in/investors/financials/annual-reports/", refiner=True),
     # Its older years are behind addresses with a question mark, which its robots.txt asks us not to visit.
     "Veedol": Company("https://www.veedolindia.com/investor/financial-results", dated_results, sells=LUBRICANTS),
     "Gandhar Oil": Company("https://gandharoil.com/investor-relations/financial-statements/", dated_results, sells=LUBRICANTS),
-    "Panama Petrochem": Company("https://panamapetro.com/investor/1/98765432", dated_results, sells=LUBRICANTS),
     # Its older results are on Google Drive, which we leave alone.
     "Agarwal Industrial": Company("https://aicltd.in/investor-relation/", board_meetings, sells="Bitumen"),
 }
@@ -199,9 +196,6 @@ def _listed_by(code: str, company: Company, day: date) -> dict[Table, File]:
                     found[code + REPORT, _number(year, own)] = File(own)
     except (CompanyError, requests.RequestException) as e:
         found[listing] = File(company.results, content=page, error=e)
-    if company.presentation and code not in _refused:
-        # Its address stays the same, so it is looked at once a month.
-        found[code + SLIDES, _number(int(f"{day:%Y%m}"), company.presentation)] = File(company.presentation)
     return found
 
 

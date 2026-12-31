@@ -35,6 +35,7 @@ KNOWN_FROM = {
     "our download": "our download",
     "from file name": "an old report of the source",
     "from filing date": "the company's filing",
+    "from register's time": "the SEC’s filing time",
 }
 SAME = ("item", "company", "is_total", "period_type", "period", "financial_year", "value", "status")
 CHANGE = ("version", "previous_value", "difference", "only_digits_differ")
@@ -68,8 +69,18 @@ def _said(entry: Entry) -> Row:
 
 def _headline(about: Row, now: Entry, before: Entry | None) -> Row:
     growth = now["value"] / before["value"] - 1 if before and before["value"] else None
-    return {**about, "period": now["period"], "value": now["value"],
+    return {**about, "period_type": now["period_type"], "period": now["period"], "value": now["value"],
             "status": now["status"], "first_seen": _day(now["first_seen_at"]), "on_year": growth}
+
+
+def _last_month(entry: Entry) -> str:
+    """The month a month or financial year ends in."""
+    return f"{int(entry['period'][:4]) + 1}-03" if entry["period_type"] == "financial year" else entry["period"]
+
+
+def _year_before(period: str, kind: str) -> str:
+    year = int(period[:4]) - 1
+    return f"{year}-{(year + 1) % 100:02}" if kind == "financial year" else f"{year}{period[4:]}"
 
 
 def _by_company(entries: list[Entry]) -> dict[str, list[Row]]:
@@ -131,7 +142,7 @@ class Tables:
         return sorted(rows, key=lambda e: e["version"])
 
     def overview(self, as_of: datetime) -> Row:
-        """The tables there are, and the main figures of the latest finished month."""
+        """The tables there are, and the main figures of the latest finished month or year."""
         entries = latest_versions(self._figures(self.feed, as_of))
         units: dict[str, set[str]] = defaultdict(set)
         for entry in entries:
@@ -143,16 +154,17 @@ class Tables:
         }
 
     def _headlines(self, entries: list[Entry], this_month: str) -> list[Row]:
-        """The latest finished month of the main figures. One that is blank is left out."""
-        found: dict[tuple[str, str, str], dict[str, Entry]] = defaultdict(dict)
+        """The latest finished month, or year if the page file says so, of the main figures. One that is blank is left out."""
+        found: dict[tuple[str, str, str, str], dict[str, Entry]] = defaultdict(dict)
         for entry in entries:
-            if entry["period_type"] == "month" and entry["period"] < this_month and entry["value"] is not None:
-                found[entry["dataset"], entry["item"], entry["unit"]][entry["period"]] = entry
+            kind = entry["period_type"]
+            if kind in ("month", "financial year") and _last_month(entry) < this_month and entry["value"] is not None:
+                found[entry["dataset"], entry["item"], entry["unit"], kind][entry["period"]] = entry
         rows = []
         for about in self.feed.page["headlines"]:
-            if months := found.get((about["table"], about["item"], about["unit"])):
-                last = max(months)
-                rows.append(_headline(about, months[last], months.get(f"{int(last[:4]) - 1}{last[4:]}")))
+            if held := found.get((about["table"], about["item"], about["unit"], about.get("period_type", "month"))):
+                last = max(held)
+                rows.append(_headline(about, held[last], held.get(_year_before(last, about.get("period_type", "month")))))
         return rows
 
     def figures(self, dataset: str, unit: str, as_of: datetime) -> Row:
@@ -221,13 +233,18 @@ class Tables:
             return None
         this_month = f"{now.astimezone(IST):%Y-%m}"
         months: set[str] = set()
+        years: set[str] = set()
         companies: set[str] = set()
         for entry in self._figures(self.feed, now):
             if entry["company"]:
                 companies.add(entry["company"])
             # A period is a month, a date, or months such as 2026-04 to 2026-06. A financial year covers those.
-            if entry["period_type"] != "financial year" and entry["period"].split(" to ")[-1][:7] < this_month:
+            if entry["period_type"] == "financial year":
+                if _last_month(entry) < this_month:
+                    years |= {f"{entry['period'][:4]}-04", _last_month(entry)}
+            elif entry["period"].split(" to ")[-1][:7] < this_month:
                 months |= {entry["period"][:7], entry["period"].split(" to ")[-1][:7]}
+        months = months or years  # in a feed that has only years
         listed: dict[str, Row] = self.feed.page.get("companies", {})
         return {
             "collections": len(runs),

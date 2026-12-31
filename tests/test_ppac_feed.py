@@ -24,7 +24,7 @@ class Site:
     def __init__(self):
         self.answers, self.asked, self.waits = [], [], []
 
-    def request(self, method, url, data=None, timeout=None, allow_redirects=True):
+    def request(self, method, url, data=None, headers=None, timeout=None, allow_redirects=True):
         assert timeout and not allow_redirects
         self.asked.append((method, url, data))
         answer = self.answers.pop(0)

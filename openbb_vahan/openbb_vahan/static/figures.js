@@ -21,6 +21,10 @@ export function periodName(period, kind = isYear(period) ? 'financial year' : 'm
   return kind === 'financial year' ? `FY ${period}` : monthName(period)
 }
 
+// One of the feed's main figures: what it is called, and what a click on it opens.
+export const headlineName = (line) => `${line.title}, ${periodName(line.period, line.period_type)}`
+export const headlinePick = (line) => ({ dataset: line.table, unit: line.unit, item: line.item, kind: line.period_type })
+
 // The source's short names, explained by the feed's page file. Any other name stays as printed.
 export const itemName = (item, names) => item.split(': ').map((part) => (Object.hasOwn(names, part) ? `${names[part]} (${part})` : part)).join(': ')
 

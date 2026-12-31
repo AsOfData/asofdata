@@ -1,0 +1,28 @@
+{
+  "workbench": "tables",
+  "name": "SEC filings",
+  "category": "Company filings",
+  "source": "US Securities and Exchange Commission filings",
+  "source_short": "SEC, public",
+  "cadence": "Yearly, looked for daily",
+  "about": "What Indian companies listed in the US file there: revenue, profit, assets and cash flow.",
+  "credit": "Source: US Securities and Exchange Commission filings. Compiled by AsOfData.",
+  "caution": "Figures are for the whole group, in US dollars, as filed. “Known on” is when the SEC made the filing public. Results can be known in India days earlier. Nothing is adjusted for share splits, so earnings per share from before one do not compare with later ones. A dash means the filing gives no figure; it is not zero.",
+  "tables": {
+    "revenue": "Revenue",
+    "net_profit": "Net profit, owners’ share",
+    "earnings_per_share": "Basic earnings per share",
+    "total_assets": "Total assets, at the end of the period",
+    "equity": "Total equity, at the end of the period",
+    "operating_cash_flow": "Cash flow from operations"
+  },
+  "headlines": [
+    { "title": "Infosys revenue", "table": "revenue", "item": "Infosys, group, IFRS", "unit": "million US dollars", "period_type": "financial year" },
+    { "title": "Infosys net profit", "table": "net_profit", "item": "Infosys, group, IFRS", "unit": "million US dollars", "period_type": "financial year" },
+    { "title": "Infosys basic earnings", "table": "earnings_per_share", "item": "Infosys, group, IFRS", "unit": "US dollars a share", "period_type": "financial year" }
+  ],
+  "items": {},
+  "companies": {
+    "Infosys": { "symbol": "INFY", "name": "Infosys Limited" }
+  }
+}

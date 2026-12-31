@@ -571,6 +571,13 @@ test('a blank is a dash, never zero', () => {
   assert.equal(figures.exact(null), '–')
 })
 
+test('a headline names its month or its financial year, and opens that kind', () => {
+  const line = { title: 'Revenue', table: 'revenue', item: 'A', unit: 'dollars', period_type: 'financial year', period: '2011-12' }
+  assert.equal(figures.headlineName(line), 'Revenue, FY 2011-12')
+  assert.equal(figures.headlineName({ ...line, period_type: 'month' }), 'Revenue, Dec 2011')
+  assert.deepEqual(figures.headlinePick(line), { dataset: 'revenue', unit: 'dollars', item: 'A', kind: 'financial year' })
+})
+
 test('periods are named in words', () => {
   assert.equal(figures.periodName('2026-11'), 'Nov 2026')
   assert.equal(figures.periodName('2025-26'), 'FY 2025-26')

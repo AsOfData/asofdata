@@ -2,7 +2,7 @@ import { lineChart, rankedBars } from './charts.js'
 import { boxes, cell } from './desk.js'
 import { h } from './dom.js'
 import { feed } from './feed.js'
-import { exact, isOver, itemName, kindsOf, lineOf, periodName, pickedOf, promiseStatus, ranking, standingOf, tableOf } from './figures.js'
+import { exact, headlineName, headlinePick, isOver, itemName, kindsOf, lineOf, periodName, pickedOf, promiseStatus, ranking, standingOf, tableOf } from './figures.js'
 import { dayName, shortDay } from './logic.js'
 import { change, choices, empty, get, heading, note, panel, table } from './pieces.js'
 
@@ -72,8 +72,8 @@ export function tableTools(view, { onpick, stepper }) {
 // ---- The workbench ------------------------------------------------------------------------------
 
 function headlineBar({ headlines }, onpick) {
-  return h('div', { class: 'headlines' }, headlines.map((line) => h('button', { type: 'button', onclick: () => onpick({ ...NOTHING_PICKED, dataset: line.table, unit: line.unit, item: line.item }) },
-    `${line.title}, ${periodName(line.period, 'month')}: ${exact(line.value)} ${line.unit} `, change(line.on_year), line.on_year != null && ' on last year')))
+  return h('div', { class: 'headlines' }, headlines.map((line) => h('button', { type: 'button', onclick: () => onpick({ ...NOTHING_PICKED, ...headlinePick(line) }) },
+    `${headlineName(line)}: ${exact(line.value)} ${line.unit} `, change(line.on_year), line.on_year != null && ' on last year')))
 }
 
 function snapshot(box, view, mine, now) {

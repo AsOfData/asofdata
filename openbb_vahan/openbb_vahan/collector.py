@@ -215,6 +215,12 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
             said["drafts"] = [as_record(draft) for draft in reading.drafts]
         if reading.decision:
             said["decision"] = reading.decision
+        if reading.odd_periods:
+            said["odd_periods"] = reading.odd_periods
+        if reading.filings:
+            said["filings"] = {filing.number: {
+                "form": filing.form, "public_at": filing.public_at.isoformat(), "address": filing.address, "standard": filing.standard,
+                "board_time": filing.board_time.isoformat() if filing.board_time else None} for filing in reading.filings}
         if reading.again:
             said["read_again"] = True
     except Exception as e:  # one table's surprise must not cost us the others

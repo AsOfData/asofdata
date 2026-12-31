@@ -6,11 +6,9 @@ again in December 2022, so there is almost nothing before that.
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import pandas as pd
 
+from lab.collected import Collected
 from lab.plugins import Plugin
 
 COLUMN = "refinery_growth_1m"
@@ -20,10 +18,11 @@ NEW_FOR = 5  # months from the start of a month until its figure is too old to u
 FIELDS = ["company", "item", "period_type", "period", "is_total", "value", "unit", "known_at", "version"]
 
 
-def load_refineries(archive: Path) -> pd.DataFrame:
-    """Every version of every figure the collector has. Empty if this archive has no oil and gas."""
-    files = sorted((archive / "exports" / "ppac" / "crude_processed").glob("*.json"))
-    return pd.DataFrame([entry for path in files for entry in json.loads(path.read_text(encoding="utf-8"))], columns=FIELDS)
+def load_refineries(collected: Collected) -> pd.DataFrame:
+    """Every version of every figure the collector has. Empty if it has no oil and gas."""
+    if all(feed["id"] != "ppac" for feed in collected.feeds):
+        return pd.DataFrame(columns=FIELDS)
+    return collected.values("ppac", "crude_processed").reindex(columns=FIELDS)
 
 
 def _newest(known: pd.DataFrame) -> dict[str, object] | None:

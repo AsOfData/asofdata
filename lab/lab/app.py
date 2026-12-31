@@ -31,9 +31,11 @@ class Question(BaseModel):
 class Lab:
     """The daily table, and the tests done on it."""
 
-    def __init__(self, prices: pd.DataFrame, nifty: pd.Series, plugins: Sequence[Plugin], results: Path):
+    def __init__(self, prices: pd.DataFrame, nifty: pd.Series, plugins: Sequence[Plugin], results: Path,
+                 feeds: Sequence[dict[str, Any]] = ()):
         self.close, self.nifty, self.results = prices["close"], nifty, results
         self.plugins = {column: plugin for plugin in plugins for column in plugin.columns}
+        self.feeds = list(feeds)
         self.table = build(prices, plugins)
         self.days = prices.index.unique("datetime").sort_values()
         self._one_at_a_time = threading.Lock()  # Qlib keeps one state for the whole program
@@ -116,7 +118,7 @@ def create_app(lab: Lab, assistant: Assistant) -> FastAPI:
 
     @app.get("/api/choices")
     def choices() -> dict[str, Any]:
-        return lab.choices() | {"assistant": assistant.who}
+        return lab.choices() | {"assistant": assistant.who, "feeds": lab.feeds}
 
     @app.post("/api/test")
     def test(idea: Idea) -> dict[str, Any]:

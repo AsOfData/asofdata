@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from lab.collected import Collected, Copy
+from lab.vahan import KNOWN_AFTER
 
 YEAR = 252  # trading days
 
@@ -15,21 +19,56 @@ def load_prices(folder: Path, shares: list[str]) -> pd.DataFrame:
     return pd.concat(parts, names=["instrument", "datetime"]).swaplevel().sort_index()
 
 
-def finished(table: pd.DataFrame) -> pd.DataFrame:
-    """The finished months of one table from our archive."""
+def _months(table: pd.DataFrame) -> pd.DataFrame:
+    """The finished months of one copy."""
     done = table[table["is_period_complete"]]
     return pd.DataFrame({"name": done["entity"], "month": pd.to_datetime(done["period_start"]), "value": done["value"]})
 
 
-def load_vahan(past: Path, archive: Path) -> pd.DataFrame:
-    """Past years as they are today, then the latest copy of each year in our archive."""
-    latest = {}
-    for path in sorted((archive / "table" / "source=vahan").glob("*/*-maker-*-ALL-*.parquet")):
-        latest[path.name.split("-maker-")[1][:4]] = path  # the names sort by time, so the last one wins
-    if not latest:
-        raise FileNotFoundError(f"No Vahan tables in {archive}. Set ASOFDATA_ARCHIVE to the collector's data folder.")
-    old = [pd.read_parquet(p) for p in sorted(past.glob("maker-*.parquet")) if p.stem[-4:] not in latest]
-    return pd.concat([*old, *(finished(pd.read_parquet(p, partitioning=None)) for p in latest.values())], ignore_index=True)
+def _day(moment: pd.Timestamp) -> pd.Timestamp:
+    return moment.tz_localize(None).normalize()
+
+
+def _copy_for(month: pd.Timestamp, copies: list[Copy]) -> tuple[Copy, pd.Timestamp | None] | None:
+    """Which copy of its year a month is taken from, and the day that number was known. copies: oldest first.
+
+    It is the last one by the 10th of the next month, or else the first one after. A month whose 10th had passed before the
+    collecting began is as the newest copy has it, without a day.
+    """
+    over = [copy for copy in copies if _day(copy.known_at) >= month + pd.DateOffset(months=1)]
+    if not over:
+        return None
+    tenth = month + pd.DateOffset(months=1) + KNOWN_AFTER
+    if tenth < _day(copies[0].known_at):
+        return over[-1], None
+    in_time = [copy for copy in over if _day(copy.known_at) <= tenth]
+    copy = in_time[-1] if in_time else over[0]
+    return copy, max(tenth, _day(copy.known_at))
+
+
+def load_vahan(past: Path, collected: Collected) -> pd.DataFrame:
+    """Past years as they are in our files here, then each month as the collector first had it.
+
+    known: the day a number was known. It is empty where nobody saved what was known then.
+    """
+    years: dict[int, list[Copy]] = defaultdict(list)
+    for copy in collected.copies("vahan", "maker"):
+        years[copy.year].append(copy)
+    if not years:
+        raise FileNotFoundError("The collected data has no Vahan tables.")
+    parts = [pd.read_parquet(p) for p in sorted(past.glob("maker-*.parquet")) if int(p.stem[-4:]) not in years]
+    for year, copies in sorted(years.items()):
+        months: dict[Copy, dict[pd.Timestamp, pd.Timestamp | None]] = defaultdict(dict)
+        for month in pd.date_range(f"{year}-01-01", periods=12, freq="MS"):
+            if found := _copy_for(month, copies):
+                months[found[0]][month] = found[1]
+        for copy, known in months.items():
+            rows = _months(collected.table(copy))
+            rows = rows[rows["month"].isin(list(known))]
+            parts.append(rows.assign(known=pd.to_datetime(rows["month"].map(known))))
+    dated = [part.assign(month=pd.to_datetime(part["month"]), known=part.get("known", pd.NaT))
+             .astype({"known": "datetime64[ns]"}) for part in parts]
+    return pd.concat(dated, ignore_index=True)
 
 
 def equal_parts(close: pd.Series) -> pd.Series:

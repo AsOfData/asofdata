@@ -299,7 +299,7 @@ def _day(text: str | None) -> date | None:
     return date.fromisoformat(text) if text else None
 
 
-def _first_day(entry: Entry) -> date:
+def first_day(entry: Entry) -> date:
     if entry["period_type"] == "financial year":
         return date(int(entry["period"][:4]), 4, 1)
     if entry["period_type"] in MONTHS_OF:
@@ -310,7 +310,7 @@ def _first_day(entry: Entry) -> date:
 def _about(entry: Entry, period: str = "Period") -> Row:
     return {"Source": entry["source"], "Dataset": entry["dataset"], "Company": entry["company"], "Item": entry["item"],
             "Is a total": "yes" if entry["is_total"] else "no", "Financial year": entry["financial_year"],
-            "Period type": entry["period_type"], period: _first_day(entry)}
+            "Period type": entry["period_type"], period: first_day(entry)}
 
 
 def _proof(entry: Entry) -> Row:
@@ -424,7 +424,7 @@ def _quarters_add_up(year: Entry, held: dict[tuple[str, str, str, str], Entry]) 
     """Whether a year's four quarters make the year, for figures that can be added and are in the same unit."""
     if year["period_type"] != "financial year" or year["dataset"] == "refining_margin" or year["value"] is None:
         return None
-    start = _first_day(year)
+    start = first_day(year)
     names = [_period("Q", date(start.year + (month > 12), (month - 1) % 12 + 1, 1))[1] for month in (4, 7, 10, 13)]
     quarters = [held.get((year["dataset"], year["item"], year["unit"], name)) for name in names]
     values = [exactly(q["value"]) for q in quarters if q and q["value"] is not None]
@@ -441,7 +441,7 @@ def _check_scans(entries: list[Entry], checks: set[tuple[Any, ...]]) -> None:
     for whole in held.values():
         if whole["period_type"] not in ("half year", "financial year") or whole["dataset"] == "refining_margin":
             continue  # a margin is an average, which does not add up
-        year = _first_day(whole).year
+        year = first_day(whole).year
         first, second, third, fourth = (_period("Q", date(year + (month > 12), (month - 1) % 12 + 1, 1))[1] for month in (4, 7, 10, 13))
         half = _period("H", date(year, 4, 1))[1]
         ways = [[first, second]] if whole["period_type"] == "half year" else [[first, second, third, fourth], [half, third, fourth]]
@@ -469,7 +469,7 @@ def result_rows(entries: list[Entry]) -> list[Row]:
 
 def _months(entry: Entry) -> list[str]:
     """The months of a quarter, half year or financial year."""
-    start = _first_day(entry)
+    start = first_day(entry)
     first = start.year * 12 + start.month - 1
     return [f"{n // 12}-{n % 12 + 1:02}" for n in range(first, first + MONTHS_OF.get(entry["period_type"], 12))]
 

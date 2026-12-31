@@ -1,6 +1,6 @@
 """Copy the archive to a private Hugging Face dataset, and check that it arrived intact.
 
-Files are only added, except the index and the JSON and Excel files, which are replaced as they grow. A run looks only at
+Files are only added, except the index, the catalogue and the JSON and Excel files, which are replaced as they grow. A run looks only at
 days that are not finished, so it stays as quick
 however much has been collected, and finished days are not needed on this PC. Every version of
 a dataset has its own id: if the id is still the one we last confirmed, nothing in it changed.
@@ -29,6 +29,7 @@ from openbb_vahan.archive import exports_folder, is_wrong_half, raw_name, table_
 from openbb_vahan.record_index import INDEX, load, store
 
 FOLDERS = ("raw/", "table/", "captures/", "joined/")
+CATALOGUE = "catalogue.json"  # made again after each run by catalogue.py
 NOTE = ".uploaded.json"  # what is confirmed on Hugging Face; kept in the data folder, never uploaded
 TIMEOUT_SECONDS = 30
 BATCH = 100  # files to ask about at once
@@ -262,6 +263,11 @@ def _upload_once(api: HfApi, root: Path, dataset: str, source: str) -> str:
         refused = e  # the archive itself still goes up
     if index is not None:
         files[INDEX] = index
+    if (root / CATALOGUE).is_file():
+        ours, there = _read(root, CATALOGUE), _look_up(api, dataset, info.sha, [CATALOGUE])
+        if CATALOGUE not in there or not _is_same(ours, there[CATALOGUE]):
+            files[CATALOGUE] = ours
+            sending = [*sending, CATALOGUE]
     if sending:
         version = api.create_commit(
             repo_id=dataset,

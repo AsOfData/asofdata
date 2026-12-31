@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import calendar
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ Link = dict[str, str]  # one row of a company map: nse_symbol, listed_parent, re
 Links = dict[str, list[Link]]  # name at the source -> the listed company behind it, one row for each stretch of time
 
 FREQUENCIES = {"D": "daily", "M": "monthly", "Q": "quarterly", "H": "half-yearly", "A": "yearly"}  # the codes FRED uses
+RUNS = ("evening", "morning")  # when a feed is collected; schedule.py has the hours
 
 
 class SourceRefused(RuntimeError):
@@ -25,6 +27,20 @@ class SourceRefused(RuntimeError):
 def _check_frequency(frequency: str) -> None:
     if frequency not in FREQUENCIES:
         raise ValueError(f"{frequency!r} is not one of {', '.join(FREQUENCIES)}")
+
+
+def period_end(frequency: str, start: date) -> date:
+    """The last day of the period that starts on this day."""
+    if frequency == "D":
+        return start
+    if start.day != 1 or (frequency == "Q" and start.month % 3 != 1):
+        raise ValueError(f"{start} does not start a period")
+    if frequency == "A":  # a year can start in any month, as financial years do
+        return start.replace(year=start.year + 1) - timedelta(days=1)
+    months = {"M": 1, "Q": 3, "H": 6}[frequency]
+    years, month = divmod(start.month + months - 2, 12)
+    year = start.year + years
+    return date(year, month + 1, calendar.monthrange(year, month + 1)[1])
 
 
 def link_on(links: Links, name: str, day: date) -> Link | None:
@@ -132,6 +148,7 @@ class Feed:
     """One source of data: how to collect it, and how to show it."""
 
     id: str  # the name it is archived under
+    number: int  # shown beside its name. It is permanent: never change it, and never give it to another feed
     name: str  # what people call it
     url: str  # where the numbers come from
     metric: str
@@ -162,6 +179,8 @@ class Feed:
     # 0.1 is one decimal. Every number is kept as printed. A difference that comes only from fewer digits is marked.
     printed_to: dict[str, Decimal] = field(default_factory=dict)
     once: bool = False  # whether its files never change, so that one we have saved is not asked for again
+    looks: str = ""  # with `once`: how the names of its lists of files end. Every run looks at those again
+    run: str = "evening"  # which of the RUNS collects it
     workbook: bool = True  # whether it has an Excel file of its own, besides the JSON
     beside: Feed | None = None  # companies' own figures, which this feed's Excel file sets against its official ones
     quotes: tuple[Feed, ...] = ()  # feeds whose drafts of promises and statements are in this feed's Excel file
@@ -169,8 +188,16 @@ class Feed:
 
     def __post_init__(self) -> None:
         _check_frequency(self.frequency)
+        if self.number < 1:
+            raise ValueError("number must be 1 or more")
+        if self.run not in RUNS:
+            raise ValueError(f"run must be one of {', '.join(RUNS)}")
         if self.time_limit <= 0 or self.attempts < 1 or self.wait < 0:
             raise ValueError("time_limit must be above 0, attempts at least 1, and wait not below 0")
+
+    def is_look(self, dimension: str) -> bool:
+        """Whether a table is only a look at what the source lists."""
+        return bool(self.looks) and dimension.endswith(self.looks)
 
     def measure(self, dimension: str) -> Measure:
         """What the numbers of one breakdown are."""

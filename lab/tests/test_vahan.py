@@ -72,6 +72,15 @@ def test_a_month_is_used_only_after_the_tenth_of_the_next():
     assert daily["2025-03-11"] == pytest.approx(0.6)
 
 
+def test_a_month_that_was_known_later_is_used_later():
+    raw = rows("MARUTI SUZUKI", "2024-01-01", [100] * 12 + [150]).assign(known=pd.NaT)
+    raw["known"] = pd.to_datetime(raw["known"])
+    raw.loc[raw["month"] == "2025-01-01", "known"] = pd.Timestamp("2025-02-15")
+    daily = maruti(raw)
+    assert pd.isna(daily["2025-02-14"])
+    assert daily["2025-02-17"] == pytest.approx(0.5)
+
+
 def test_an_old_month_is_not_used_for_ever():
     daily = maruti(rows("MARUTI SUZUKI", "2024-01-01", [100] * 12 + [150]))
     assert daily["2025-03-14"] == pytest.approx(0.5)

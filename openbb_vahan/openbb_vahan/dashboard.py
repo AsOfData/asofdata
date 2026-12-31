@@ -98,7 +98,7 @@ def _routes(feeds: dict[str, Feed], archives: dict[str, Archive | Tables], gold:
 
     @api.get("/feeds")
     def feed_list() -> list[dict[str, Any]]:
-        return [{"id": key, **feed.page, **_state(archives[key])} for key, feed in feeds.items()]
+        return [{"id": key, "number": feed.number, **feed.page, **_state(archives[key])} for key, feed in feeds.items()]
 
     @api.get("/gold")
     def gold_results() -> dict[str, Any]:

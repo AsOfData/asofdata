@@ -3,7 +3,7 @@ import { drawDesk, grouped, twoYears } from './desk.js'
 import { h } from './dom.js'
 import { feed, follow } from './feed.js'
 import { fromAddress, toAddress } from './figures.js'
-import { dayName, feedOrder, monthName, number, percent, PERIODS, runAt, runStatus, searchFeeds, shortDay, shortMonth, signed, time, YEAR } from './logic.js'
+import { dayName, feedName, feedOrder, monthName, number, percent, PERIODS, runAt, runStatus, searchFeeds, shownFeeds, shortDay, shortMonth, signed, time, YEAR } from './logic.js'
 import { change, checkBadge, choices, empty, get, heading, note, options, panel, proof, table, tile } from './pieces.js'
 import { drawAllChanges, drawFilings, drawSaid, drawTables, loadTables, NOTHING_PICKED, tableTools } from './tables.js'
 
@@ -88,8 +88,9 @@ const health = ({ status, problem }) => {
 function feedRows() {
   const shown = searchFeeds(feedOrder(state.feeds), state.words).filter((f) => !state.category || f.category === state.category)
   if (!shown.length) return empty('No feed matches. Try a company, a source or a shorter word.')
-  return table([['Feed', ''], ['Category', ''], ['Source', ''], ['Updates', ''], ['Companies', 'num'], ['History', ''], ['Last collected', ''], ['Status', '']],
+  return table([['No.', 'num'], ['Feed', ''], ['Category', ''], ['Source', ''], ['Updates', ''], ['Companies', 'num'], ['History', ''], ['Last collected', ''], ['Status', '']],
     shown.map((f) => h('tr', { class: `${f.status ? 'link' : ''} ${f.id === feed.id ? 'picked' : ''}`, onclick: f.status && (() => openFeed(f.id)) },
+      h('td', { class: 'num' }, String(f.number)),
       h('td', { class: `wrap ${f.part_of ? 'part-of' : ''}` }, h('button', { type: 'button', class: 'linkish', disabled: !f.status }, f.name), h('div', { class: 'sub' }, f.about)),
       h('td', {}, f.category), h('td', {}, f.source_short), h('td', {}, f.cadence), h('td', { class: 'num' }, number(f.status?.companies.length)),
       h('td', {}, held(f)), h('td', {}, f.status ? time(f.status.latest) : '–'), h('td', {}, health(f)))))
@@ -100,11 +101,11 @@ function drawFeeds() {
   const list = h('div', {}, feedRows())
   const redraw = (next) => { Object.assign(state, next); list.replaceChildren(feedRows()) }
   const categories = [...new Set(state.feeds.map((f) => f.category))].sort()
-  const search = h('input', { type: 'search', id: 'search', placeholder: 'Feed, category, source or company', 'aria-label': 'Search feeds', value: state.words, oninput: (event) => redraw({ words: event.target.value }) })
+  const search = h('input', { type: 'search', id: 'search', placeholder: 'Number, feed, category, source or company', 'aria-label': 'Search feeds', value: state.words, oninput: (event) => redraw({ words: event.target.value }) })
   const covered = new Set(ready.flatMap((f) => f.status.companies.map((c) => c.symbol)))
   return [
     heading('Feeds', 'Pick one to open it. Every feed uses the same workbench. One set in under another is shown inside it.'),
-    h('div', { class: 'tiles' }, tile('Feeds with data', number(ready.length)), tile('Categories', number(new Set(ready.map((f) => f.category)).size)), tile('Listed companies covered', number(covered.size))),
+    h('div', { class: 'tiles' }, tile('Feeds', number(state.feeds.length)), tile('Feeds with data', number(ready.length)), tile('Categories', number(new Set(ready.map((f) => f.category)).size)), tile('Listed companies covered', number(covered.size))),
     h('div', { class: 'finder' }, search, h('select', { 'aria-label': 'Category', onchange: (event) => redraw({ category: event.target.value }) },
       h('option', { value: '' }, 'All categories'), categories.map((name) => h('option', { value: name, selected: name === state.category }, name)))),
     h('section', { class: 'panel' }, list),
@@ -186,7 +187,7 @@ function drawMix(result) {
 function drawHealth() {
   const failed = state.runs.filter((run) => !runStatus(run).ok)
   return [
-    heading(`Data health, ${feed.name}`, 'Every time the collector ran'),
+    heading(`Data health, ${feedName(feed)}`, 'Every time the collector ran'),
     h('div', { class: 'tiles' }, tile('Collections', number(state.runs.length)), tile('Incomplete', number(failed.length)),
       tile('First', dayName(state.runs[0].as_of)), tile('Latest', dayName(state.runs.at(-1).as_of))),
     panel('Runs, newest first', table([['Finished', ''], ['Tables saved', 'num'], ['Status', ''], ['Failed or not collected', '']], [...state.runs].reverse().map((run) => {
@@ -287,7 +288,7 @@ function monthTools(overview) {
 const pageTabs = [...$('tabs').children] // pages of their own, so they open even when the archive cannot be read
 
 function drawFrame() {
-  $('feed').textContent = `${feed.name} ▾`
+  $('feed').textContent = `${shownFeeds(state.feeds, feed, state.view)} ▾`
   $('source').textContent = `Source: ${feed.source}. ${feed.caution} ${feed.breakdowns ? 'Sectors are NSE’s, checked on 23 Dec 2026. ' : ''}Research data, not investment advice.`
   $('credit').hidden = !feed.credit
   $('credit').textContent = feed.credit ?? ''

@@ -347,6 +347,27 @@ test('every word of a search has to match', () => {
   assert.deepEqual(found('travel maruti'), [])
 })
 
+test('a number finds its feed, and only that one', () => {
+  const list = [{ id: 'a', number: 1, name: 'Autos', about: 'Form 5 filings' }, { id: 'b', number: 5, name: 'US filings' }, { id: 'c', number: 15, name: 'Trade' }]
+  const ids = (words) => logic.searchFeeds(list, words).map((f) => f.id)
+  assert.deepEqual(ids('5'), ['b'])
+  assert.deepEqual(ids('feed 5'), ['b'])
+  assert.deepEqual(ids('15 trade'), ['c'])
+  assert.deepEqual(ids('5 autos'), [])
+  assert.deepEqual(ids('99'), [])
+})
+
+test('a feed is named with its number', () => {
+  assert.equal(logic.feedName({ number: 5, name: 'SEC filings' }), '5 · SEC filings')
+})
+
+test('a view that shows another feed names both', () => {
+  const ppac = { id: 'ppac', number: 4, name: 'Oil and gas' }
+  const list = [{ id: 'filings', number: 2, name: 'Company filings', part_of: { feed: 'ppac', view: 'company' } }, ppac]
+  assert.equal(logic.shownFeeds(list, ppac, 'desk'), '4 · Oil and gas')
+  assert.equal(logic.shownFeeds(list, ppac, 'company'), '4 · Oil and gas / 2 · Company filings')
+})
+
 test('moving to another feed keeps the replay time, or opens at the first collection if it starts later', () => {
   const runs = ['2026-12-10T20:00:00+05:30', '2026-12-12T20:00:00+05:30', '2026-12-20T20:00:00+05:30'].map((as_of) => ({ as_of }))
   assert.equal(logic.runAt(runs, '2026-12-13T20:00:00+05:30'), 1)

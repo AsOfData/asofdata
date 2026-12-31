@@ -310,13 +310,19 @@ export function feedOrder(feeds) {
   return feeds.filter((feed) => !parent(feed)).flatMap((feed) => [feed, ...feeds.filter((f) => parent(f) === feed)])
 }
 
-// Feeds whose name, category, source, tables or companies hold every word typed.
+// A feed's number never changes, so it is part of its name.
+export const feedName = (feed) => `${feed.number} · ${feed.name}`
+
+// The feed on show, and any other that this view of it holds.
+export const shownFeeds = (feeds, feed, view) => [feed, ...feeds.filter((f) => f.part_of?.feed === feed.id && f.part_of.view === view)].map(feedName).join(' / ')
+
+// Feeds whose name, category, source, tables or companies hold every word typed. A number finds the feed with that number.
 export function searchFeeds(feeds, words) {
   const wanted = words.toLowerCase().split(/\s+/).filter(Boolean)
   return feeds.filter((feed) => {
     const companies = (feed.status?.companies ?? []).flatMap((company) => [company.symbol, company.name])
-    const text = [feed.name, feed.category, feed.source, feed.about, ...Object.values(feed.tables ?? {}), ...companies].join(' ').toLowerCase()
-    return wanted.every((word) => text.includes(word))
+    const text = ['feed', feed.name, feed.category, feed.source, feed.about, ...Object.values(feed.tables ?? {}), ...companies].join(' ').toLowerCase()
+    return wanted.every((word) => (/^\d+$/.test(word) ? feed.number === Number(word) : text.includes(word)))
   })
 }
 

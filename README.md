@@ -304,13 +304,25 @@ uv pip install --no-deps --reinstall-package openbb-vahan ./openbb_vahan
 .venv\Scripts\python.exe -m openbb_vahan.schedule install --data-dir D:\asofdata-archive --hf-dataset OWNER/NAME
 ```
 
-- **When:** every day at 8 pm IST. It looks again at 9, 10 and 11 pm, and collects only the feeds whose tables for that evening are not all saved yet. A company's filing is saved once, so one saved on an earlier day counts. A run you started by hand after 8 pm counts.
+- **When:** every day at 8 pm IST. It looks again at 9, 10 and 11 pm, and collects only the feeds whose tables for that evening are not all saved yet. A company's filing is saved once, so one saved on an earlier day counts. The list of its filings is looked at again every evening. A run you started by hand after 8 pm counts.
 - **If the PC was off or asleep at 8 pm:** it runs soon after the PC is next on. Those figures are saved with the time they were really collected.
 - **You must be signed in to Windows.** A locked screen is fine. The email password and Hugging Face login are readable only while you are signed in.
 - **No window opens.** What each run printed is in `logs` in the data folder, one file per month. Logs are not uploaded.
 - **Keep a VPN off in the evening.** Vahan may not answer through one. Each try that fails sends its own email, so a bad evening can send up to four.
 - **Once a month** it also [tests the copy on Hugging Face](#testing-the-copy). Exit code 4 means only that test failed.
 - A failed upload alone is not tried again the same evening. The next collection sends what is missing.
+
+**The morning run.** Feeds with `run="morning"` are collected at 6 am IST, with more looks at 7, 8 and 9 am, by a Windows task of their own. Set it up once there is such a feed, with the same command and `--run morning`:
+
+```powershell
+.venv\Scripts\python.exe -m openbb_vahan.schedule install --run morning --data-dir D:\asofdata-archive --hf-dataset OWNER/NAME
+```
+
+- It sends one email for all its feeds, by number: saved, nothing new, or failed and why. Its log is `morning-YYYY-MM.log`.
+- The two runs never work at the same time. If one is still going, the other waits.
+- If the PC was off until after 6 pm, the evening run goes first. Windows gives the morning's task six hours only so that it can wait; its feeds together still have 100 minutes.
+
+**The catalogue.** Each run also makes `catalogue.json`: every feed's number, tables, units, companies, dates, and where its files are. It is uploaded with the data, and the [lab](lab/README.md) starts from it.
 
 Check it, start it now, or remove it:
 
@@ -380,7 +392,7 @@ Then add `--gold-dataset OWNER/NAME` to either command above.
 
 **The rule: every feed is listed under Feeds and opens in the one Workbench. No feed gets a page, tab or menu of its own.** The tests fail if one does, or if a feed in `feeds.py` does not describe itself.
 
-1. **Collect it.** Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. If its tables differ in unit or frequency, describe each in `measures`. With `describe`, it also gets JSON and Excel files. It can also set its own `time_limit`, `attempts` and `wait` in seconds; keep all the limits together under 100 minutes, because Windows stops the evening's task after two hours. The shared collector does the rest: time limit, retries, fingerprints, times, unfinished periods, records, upload and email.
+1. **Collect it.** Write `openbb_vahan/openbb_vahan/<id>_feed.py`, with `vahan_feed.py` as the example. Its `fetch` reads one table: it hands over the exact original file, checks it, and returns names, periods and numbers. If its tables differ in unit or frequency, describe each in `measures`. With `describe`, it also gets JSON and Excel files. It can also set its own `time_limit`, `attempts` and `wait` in seconds; keep all the limits of one run together under 100 minutes, because Windows stops the evening's task after two hours. The shared collector does the rest: time limit, retries, fingerprints, times, unfinished periods, records, upload and email.
 2. **Describe it** in `openbb_vahan/openbb_vahan/feed_pages/<id>.json`: its name, category, source, cadence and wording, and which kind of Workbench it needs:
 
 | Its data | In the page file | Example | Also needs |
@@ -389,7 +401,7 @@ Then add `--gold-dataset OWNER/NAME` to either command above.
 | Many tables in different units, or prices and levels, which do not add up | `"workbench": "tables"` | `ppac.json` | `describe` in the feed, because it reads the JSON files |
 | Something that belongs beside another feed's figures | `"part_of": {"feed": ..., "view": ...}` | `companies.json` | The other feed to name it in `beside` or `quotes` |
 
-3. **Add it** to `FEEDS` in `feeds.py`. It is now in Feeds, the Workbench, Replay, Data health and Export.
+3. **Add it** to `FEEDS` in `feeds.py`, with the next free `number`, and add that number to `tests/test_feed_numbers.py`. A number is permanent: never change it or use it again. With `run="morning"` the 6 am run collects it, otherwise the 8 pm run does. It is now in Feeds, the Workbench, Replay, Data health, Export and the lab's list of feeds.
 4. **Look at it** on localhost before the pull request: Feeds, the Workbench, and one step of Replay.
 
 If none of these kinds fits, add a kind instead of a page: a reader in `WORKBENCHES` (`dashboard.py`), and what it loads, its tools and its views in `KINDS` (`static/app.js`). The frame stays the same.

@@ -148,6 +148,7 @@ def read_list(name: str, content: bytes) -> list[Filing]:
 @lru_cache(maxsize=1)
 def listed() -> dict[str, Listed]:
     """What each company has filed. A refusal stops the whole feed, other trouble costs only that company."""
+    _contact()  # without it nobody is asked
     found = {}
     for name, company in COMPANIES.items():
         content = None
@@ -155,8 +156,6 @@ def listed() -> dict[str, Listed]:
             content = _ask(LIST_PAGE.format(company.cik))
             found[name] = Listed(content, read_list(name, content))
         except (SecError, requests.RequestException) as e:
-            if content is None and isinstance(e, SecError):
-                raise
             found[name] = Listed(content, [], e)
     return found
 

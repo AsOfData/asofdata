@@ -172,6 +172,23 @@ def test_a_refusal_stops_the_feed(sec):
     assert len(sec.asked) == 1
 
 
+def test_a_company_that_is_not_found_does_not_stop_the_others(sec, monkeypatch):
+    monkeypatch.setitem(sec_feed.COMPANIES, "Another", sec_feed.COMPANIES["Infosys"]._replace(cik=5))
+    real = polite.requests.request
+
+    def request(method, url, **more):
+        if "0000000005" not in url:
+            return real(method, url, **more)
+        reply = requests.Response()
+        reply.status_code = 404
+        return reply
+
+    monkeypatch.setattr(polite.requests, "request", request)
+    assert [name for name, _ in FEEDS["sec"].tables(FRIDAY)] == [LIST, FIGURES, "Another list of filings"]
+    with pytest.raises(SecError, match="the SEC answered 404"):
+        FEEDS["sec"].fetch("Another list of filings", 20270101, lambda content: None)
+
+
 @pytest.mark.parametrize("changed", [listing(cik="0000000001"), {"cik": "0001067491"}, listing([FILED[0]]) | {"filings": {"recent": {"form": ["6-K"]}}}])
 def test_a_list_of_another_company_or_shape_is_kept_but_not_used(sec, changed):
     sec.answers[LIST_PAGE] = changed

@@ -2,7 +2,7 @@ import { lineChart, rankedBars } from './charts.js'
 import { boxes, cell } from './desk.js'
 import { h } from './dom.js'
 import { feed } from './feed.js'
-import { exact, headlineName, headlinePick, isOver, itemName, kindsOf, lineOf, periodName, pickedOf, promiseStatus, ranking, standingOf, tableOf } from './figures.js'
+import { alike, exact, headlineName, headlinePick, isOver, itemName, kindsOf, lineOf, periodName, pickedOf, promiseStatus, ranking, standingOf, tableOf, wantedOf } from './figures.js'
 import { dayName, shortDay } from './logic.js'
 import { change, choices, empty, get, heading, note, panel, table } from './pieces.js'
 
@@ -51,7 +51,7 @@ export async function loadTables(picks, view, asked, now) {
   if (view !== 'desk' || !overview.datasets.length) return { ...overview, asked, now }
   const { dataset, unit } = tableOf(overview.datasets, picks)
   const [figures, changes] = await Promise.all([get('figures', { dataset: dataset.id, unit, ...asked }), get('changes', { dataset: dataset.id, ...asked })])
-  return { ...overview, asked, now, dataset, unit, figures, changes, ...pickedOf(figures.rows, picks, now) }
+  return { ...overview, asked, now, dataset, unit, figures, changes, ...pickedOf(figures.rows, wantedOf(picks, feed.start), now) }
 }
 
 export function tableTools(view, { onpick, stepper }) {
@@ -95,8 +95,8 @@ function snapshot(box, view, mine, now) {
 
 const bars = (rows, name, onclick) => rankedBars(rows.map((row) => ({ name: name(row), value: row.value, text: exact(row.value), title: `${name(row)}: ${exact(row.value)}`, onclick: onclick && (() => onclick(row)) })))
 
-function rankPanel(box, { figures, kind, period, unit }, onpick) {
-  const ranked = ranking(figures.rows.filter((row) => row.period_type === kind), period)
+function rankPanel(box, { figures, kind, period, unit, item }, onpick) {
+  const ranked = ranking(alike(figures.rows, item).filter((row) => row.period_type === kind), period)
   return box('Biggest first', 'rank', h('span', { class: 'sub' }, `${periodName(period, kind)}, ${unit}`), ranked
     ? [bars(ranked.rows.slice(0, MOST_BARS), (row) => named(row.item), (row) => onpick({ item: row.item })), ranked.rows.length > MOST_BARS && note(`The ${MOST_BARS} largest of ${ranked.rows.length}.`)]
     : empty('No figures to rank for this period.'))

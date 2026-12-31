@@ -229,7 +229,18 @@ Its JSON files are in `exports/companies`. In `ppac.xlsx`:
 
 ### US filings of Indian companies
 
-The `sec` feed (number 5) reads what Indian companies file with the [US Securities and Exchange Commission](https://www.sec.gov) (SEC). So far it has Infosys. It belongs to the 6 am run.
+The `sec` feed (number 5) reads what companies file with the [US Securities and Exchange Commission](https://www.sec.gov) (SEC). It belongs to the 6 am run.
+
+| Companies | Forms | Ready-made figures |
+|---|---|---|
+| Infosys, Wipro, Dr. Reddy's | 6-K, 20-F | Yearly, IFRS |
+| HDFC Bank | 6-K, 20-F | Yearly, US rules |
+| ICICI Bank | 6-K, 20-F | None at the SEC, so only its list of filings |
+| Novelis, which belongs to Hindalco | 8-K, 10-Q, 10-K | Quarterly and yearly, US rules. Never shown as Hindalco's own |
+| Tata Motors and Vedanta, which left the US | 6-K, 20-F | Yearly, IFRS. Asked for once |
+| Accenture, Cognizant, EPAM, Genpact | 8-K, 10-Q, 10-K | Quarterly and yearly, US rules. Labelled "Overseas peer" |
+
+**Add `--feed sec --history` once** to save the older files of filings too.
 
 **Save a contact line first.** The SEC asks every program to say whose it is. Run this in the folder the collector runs in, and type a name, a space and an email address:
 
@@ -239,10 +250,11 @@ The `sec` feed (number 5) reads what Indian companies file with the [US Securiti
 
 It stays in this PC's password store, and goes only to the SEC. Without it the feed sends nothing, fails, and gives this command.
 
-- **Every run** saves the list of filings. **Ready-made yearly figures** are asked for after a new yearly filing and every Sunday, because they can come later than the filing.
-- **Saved figures:** revenue, net profit (owners' share), basic earnings per share, total assets, equity and cash flow from operations, for the whole group. They keep the company's units: here, US dollars. The SEC gives whole dollars, saved as millions with every digit.
+- **Every run** saves the list of filings. **Ready-made figures** are asked for after a new report and every Sunday, because they can come later than the filing.
+- **Saved figures:** revenue, net profit (owners' share), basic earnings per share, total assets, equity, cash flow from operations, and deposits for HDFC Bank. They stay in the filing's currency. The SEC gives whole dollars and rupees, saved as millions with every digit. Where an Indian company also prints dollars, the unit says it is the company's own conversion.
 - **`known_at` is when the public could first read the filing**, in India's time. `first_seen_at` is when we did. If the SEC gives only a date, the end of that day in New York counts. If a filing came too late in the day, 6 am in New York on its filing date does.
 - **Every filing's version stays**, with its filing number, form and accounting standard. A share split, for example, changes earlier earnings per share.
+- **A company's own year is kept.** One that starts in April is a `financial year`; any other is a `year`, such as `2025-09 to 2026-08`.
 - **Nothing is swapped in.** If a filing does not use the name we look for, the figure stays blank and the **Sources** sheet says so. Periods other than quarters, half years and years are left out, and the run log counts them.
 - **Forms about named people** (3, 4 and 144) and letters with the SEC are left out of our files.
 

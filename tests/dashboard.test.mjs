@@ -571,6 +571,26 @@ test('a blank is a dash, never zero', () => {
   assert.equal(figures.exact(null), '–')
 })
 
+test('a year that starts in another month has its own name and kind', () => {
+  assert.equal(figures.periodName('2024-09 to 2025-08', 'year'), 'Sep 2024 to Aug 2025')
+  const rows = [2024, 2026].map((y) => ({ item: 'A', period: `${y - 1}-09 to ${y}-08`, period_type: 'year', value: y }))
+  assert.deepEqual(figures.kindsOf(rows), { year: 'Years' })
+  assert.deepEqual(figures.lineOf(rows).values, [2024, null, 2026])
+})
+
+test('only companies with the same accounting standard are ranked together', () => {
+  const rows = [['A', 'IFRS'], ['B', 'US GAAP'], ['C', 'IFRS']].map(([item, standard]) => ({ item, standard }))
+  assert.deepEqual(figures.alike(rows, 'A').map((row) => row.item), ['A', 'C'])
+  assert.deepEqual(figures.alike([{ item: 'A' }, { item: 'B' }], 'A').length, 2)
+})
+
+test('a feed can say what to show first, until something is picked', () => {
+  const start = { item: 'A', kind: 'financial year' }
+  assert.deepEqual(figures.wantedOf({ item: '', kind: '', period: '' }, start), { item: 'A', kind: 'financial year', period: '' })
+  assert.deepEqual(figures.wantedOf({ item: 'B', kind: '', period: '' }, start), { item: 'B', kind: 'financial year', period: '' })
+  assert.deepEqual(figures.wantedOf({ item: 'B', kind: '' }, undefined), { item: 'B', kind: '' })
+})
+
 test('a headline names its month or its financial year, and opens that kind', () => {
   const line = { title: 'Revenue', table: 'revenue', item: 'A', unit: 'dollars', period_type: 'financial year', period: '2011-12' }
   assert.equal(figures.headlineName(line), 'Revenue, FY 2011-12')

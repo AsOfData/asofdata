@@ -89,7 +89,7 @@ def _to_rows(feed: Feed, dimension: str, counts: list[Count], asked: datetime, *
     rows = []
     for count in counts:
         frequency = count.frequency or measure.frequency
-        end = period_end(frequency, count.period_start)
+        end = period_end(frequency, count.period_start, feed.own_years)
         if count.period_start > asked.date():
             continue
         if not _is_exact(count.value, feed.decimals):

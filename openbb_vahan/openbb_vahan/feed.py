@@ -29,11 +29,14 @@ def _check_frequency(frequency: str) -> None:
         raise ValueError(f"{frequency!r} is not one of {', '.join(FREQUENCIES)}")
 
 
-def period_end(frequency: str, start: date) -> date:
-    """The last day of the period that starts on this day."""
+def period_end(frequency: str, start: date, own_years: bool = False) -> date:
+    """The last day of the period that starts on this day.
+
+    own_years: whether a quarter can start in any month, as some companies' years do.
+    """
     if frequency == "D":
         return start
-    if start.day != 1 or (frequency == "Q" and start.month % 3 != 1):
+    if start.day != 1 or (frequency == "Q" and start.month % 3 != 1 and not own_years):
         raise ValueError(f"{start} does not start a period")
     if frequency == "A":  # a year can start in any month, as financial years do
         return start.replace(year=start.year + 1) - timedelta(days=1)
@@ -198,6 +201,7 @@ class Feed:
     printed_to: dict[str, Decimal] = field(default_factory=dict)
     once: bool = False  # whether its files never change, so that one we have saved is not asked for again
     looks: str = ""  # with `once`: how the names of its lists of files end. Every run looks at those again
+    own_years: bool = False  # whether its quarters can start in any month, as some companies' years do
     # For a feed whose one table holds the numbers of many filings: the number of the filing a row is from. Each
     # filing is then a version of its own, known from when that filing became public.
     filing_of: Callable[[str], str] | None = None

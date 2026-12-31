@@ -18,7 +18,7 @@ from openbb_vahan.feed import Feed, period_end
 from openbb_vahan.feeds import FEEDS
 from openbb_vahan.hf_upload import CATALOGUE as NAME
 
-CODES = {"date": "D", "month": "M", "quarter": "Q", "half year": "H", "financial year": "A"}
+CODES = {"date": "D", "month": "M", "quarter": "Q", "half year": "H", "year": "A", "financial year": "A"}
 
 Row = dict[str, Any]
 
@@ -67,7 +67,7 @@ def _values(root: Path, feed: Feed) -> tuple[_Held, list[Row]]:
                 continue
             start = first_day(entry)
             held.units[table].add(entry["unit"])
-            held.days[table] += [start, period_end(CODES[entry["period_type"]], start)]
+            held.days[table] += [start, period_end(CODES[entry["period_type"]], start, feed.own_years)]
             if entry["company"]:
                 held.companies.add(entry["company"])
     known: Row = feed.page.get("companies", {})

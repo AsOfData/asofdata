@@ -45,7 +45,7 @@ FROM_FILE_NAME = "from file name"
 NEEDS_REVIEW, CONFIRMED = "needs review", "confirmed by a later filing"
 # How a figure from a scan was checked: somebody compared it with the page, or the collector found that it agrees.
 CHECKED, AGREES, ADDS_UP = "checked against the filing", "checked: another filing agrees", "checked: sums agree"
-MONTHS_OF = {"quarter": 3, "half year": 6}
+MONTHS_OF = {"quarter": 3, "half year": 6, "year": 12}  # a year that starts in April is a financial year instead
 COLUMNS = ["entity", "unit", "frequency", "period_start", "value", "source_hash"]
 OUR_DOWNLOAD = "our download"
 REGISTER = "register's time"
@@ -178,7 +178,7 @@ def financial_year(day: date) -> str:
 
 def _period(frequency: str, start: date) -> tuple[str, str]:
     kinds = {"M": ("month", f"{start:%Y-%m}"), "D": ("date", start.isoformat())}
-    for code, name in (("Q", "quarter"), ("H", "half year")):
+    for code, name in (("Q", "quarter"), ("H", "half year"), ("A", "year")):
         last = start.year * 12 + start.month + MONTHS_OF[name] - 2
         kinds[code] = name, f"{start:%Y-%m} to {last // 12}-{last % 12 + 1:02}"
     if start.month == 4:
@@ -211,14 +211,14 @@ class _Versions:
         years = set()
         for row in rows:
             kind, period = _period(row["frequency"], row["period_start"])
-            if is_wrong_half(kind, period):
+            if is_wrong_half(kind, period) and not self._feed.filing_of:
                 continue
             item = describe(record["dimension"], row["entity"])
             key = item.dataset, item.name, row["unit"], period
             if key in now:
                 raise ArchiveError(f"{record['snapshot_id']} has {item.name} for {period} twice")
             now.add(key)
-            year = financial_year(row["period_start"])
+            year = financial_year(row["period_start"]) if kind != "year" else period[-7:-3]  # named by the year it ends in
             years.add(year)
             self._note(key, row["value"], record, {
                 "source": self._feed.name, "dataset": item.dataset, "company": item.company, "item": item.name,
@@ -634,14 +634,14 @@ def _filings_workbook(root: Path, feed: Feed, read: _Read, runs: list[_Run]) -> 
     value_head, change_head = ([*head, *_FILING_MORE] for head in (_VALUE_HEAD, _CHANGE_HEAD))
     changes = sorted((e for e in entries if e["version"] > 1), key=lambda e: datetime.fromisoformat(e["known_at"]))
 
-    def results(kind: str) -> tuple[list[str], Iterable[Row]]:
-        return value_head, [_with_filing(_value_row(e), e) for e in latest if e["period_type"] == kind]
+    def results(*kinds: str) -> tuple[list[str], Iterable[Row]]:
+        return value_head, [_with_filing(_value_row(e), e) for e in latest if e["period_type"] in kinds]
 
     return _book({
         "Latest values": (value_head, [_with_filing(_value_row(e), e) for e in latest]),
         "Changes": (change_head, [_with_filing(_change_row(e), e) for e in changes]),
         "Quarterly results": results("quarter"),
-        "Yearly results": results("financial year"),
+        "Yearly results": results("financial year", "year"),
         "Filings": (_FILING_HEAD, _filing_rows(root, feed, read.records)),
         "Sources": (_SOURCE_HEAD, _source_rows(feed, read.records)),
         "Run log": ([*_RUN_HEAD, "Odd periods left out"], [

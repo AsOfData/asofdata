@@ -40,15 +40,15 @@ FILED = [  # number, form, filing date, accepted, period, words
 ]
 
 
-def listing(filed=FILED, cik="0001067491"):
+def listing(filed=FILED, cik="0001067491", older=()):
     columns = zip(*filed, strict=True)
     names = ("accessionNumber", "form", "filingDate", "acceptanceDateTime", "reportDate", "primaryDocDescription")
-    return {"cik": cik, "name": "Infosys Ltd", "filings": {"recent": dict(zip(names, map(list, columns), strict=True)), "files": []}}
+    return {"cik": cik, "name": "Infosys Ltd", "filings": {"recent": dict(zip(names, map(list, columns), strict=True)), "files": [{"name": name} for name in older]}}
 
 
-def fact(value, end, filing, start=None):
+def fact(value, end, filing, start=None, form="20-F"):
     # The SEC's own year and period are about the filing, so they are wrong for older numbers in it.
-    return {**({"start": start} if start else {}), "end": end, "val": value, "accn": filing, "fy": 2019, "fp": "FY", "form": "20-F"}
+    return {**({"start": start} if start else {}), "end": end, "val": value, "accn": filing, "fy": 2019, "fp": "FY", "form": form}
 
 
 def facts():
@@ -79,15 +79,16 @@ def sec(monkeypatch):
         fake.asked.append(url)
         fake.sent.append(headers)
         reply = requests.Response()
-        reply.status_code, reply._content = fake.status, json.dumps(fake.answers[url]).encode()
+        reply.status_code, reply._content = fake.status if url in fake.answers else 404, json.dumps(fake.answers.get(url)).encode()
         return reply
 
     monkeypatch.setattr(keyring, "get_password", lambda service, name: fake.contact if (service, name) == ("asofdata-collector", "sec-contact") else None)
     monkeypatch.setattr(polite.requests, "request", request)
     monkeypatch.setattr(polite.time, "sleep", fake.waits.append)
     monkeypatch.setattr(sec_feed, "datetime", Clock)
+    monkeypatch.setattr(sec_feed, "COMPANIES", {"Infosys": sec_feed.COMPANIES["Infosys"]})
     monkeypatch.setattr(collector, "datetime", Clock)
-    fake.new_run = lambda: (sec_feed.listed.cache_clear(), sec_feed.ready_made.cache_clear())
+    fake.new_run = sec_feed.new_run
     fake.new_run()
     yield fake
     fake.new_run()
@@ -174,16 +175,6 @@ def test_a_refusal_stops_the_feed(sec):
 
 def test_a_company_that_is_not_found_does_not_stop_the_others(sec, monkeypatch):
     monkeypatch.setitem(sec_feed.COMPANIES, "Another", sec_feed.COMPANIES["Infosys"]._replace(cik=5))
-    real = polite.requests.request
-
-    def request(method, url, **more):
-        if "0000000005" not in url:
-            return real(method, url, **more)
-        reply = requests.Response()
-        reply.status_code = 404
-        return reply
-
-    monkeypatch.setattr(polite.requests, "request", request)
     assert [name for name, _ in FEEDS["sec"].tables(FRIDAY)] == [LIST, FIGURES, "Another list of filings"]
     with pytest.raises(SecError, match="the SEC answered 404"):
         FEEDS["sec"].fetch("Another list of filings", 20270101, lambda content: None)
@@ -315,8 +306,8 @@ def test_nine_months_are_left_out_and_counted(sec, run, tmp_path):
 
 def test_a_name_that_is_missing_is_reported_and_left_blank(sec):
     told = reading(sec).needs_review
-    assert "revenue: no RevenueFromContractsWithCustomers in the 20-F filed on 2018-07-19" in told
-    assert "the 20-F filed on 2026-06-15 has no ready-made figures yet" in told
+    assert "revenue: no RevenueFromContractsWithCustomers in 1 filing: 20-F of 2018-07-19" in told
+    assert "the 20-F filed on 2026-06-15 has no ready-made figures" in told
 
 
 def test_a_number_given_twice_with_two_values_is_refused(sec):
@@ -328,8 +319,8 @@ def test_a_number_given_twice_with_two_values_is_refused(sec):
 
 def test_an_unknown_unit_is_refused(sec):
     units = sec.answers[FACTS_PAGE]["facts"]["ifrs-full"]["Assets"]["units"]
-    units["INR"] = units.pop("USD")
-    with pytest.raises(SecError, match="INR"):
+    units["EUR"] = units.pop("USD")
+    with pytest.raises(SecError, match="EUR"):
         reading(sec)
 
 
@@ -349,6 +340,10 @@ def test_figures_of_another_company_are_refused(sec):
 def test_every_digit_is_kept(sec):
     sec.answers[FACTS_PAGE]["facts"]["ifrs-full"]["Assets"]["units"]["USD"][0]["val"] = 12255000001
     assert Decimal("12255.000001") in [count.value for count in reading(sec).counts]
+
+
+def test_only_this_feed_may_have_quarters_that_start_in_any_month():
+    assert [feed.id for feed in FEEDS.values() if feed.own_years] == ["sec"]
 
 
 # The Excel file
@@ -415,3 +410,183 @@ def test_the_page_gets_no_link_file_name_or_fingerprint(run, tmp_path):
     sent = json.dumps([rows, tables.overview(FRIDAY), tables.changes(FRIDAY), tables.runs()]) + tables.export(FRIDAY)
     assert not any(word in sent for word in ("http", "sec.gov", "raw_sha256", "source_url", ".json", Y2019))
     assert rows["rows"][0]["known_from"] == "the SEC’s filing time"
+
+
+# Other companies. Each has the shape of the real one's figures, with a few of its numbers
+
+REAL = dict(sec_feed.COMPANIES)
+
+
+def serve(sec, name, filed, figures, older=None):
+    """Make the feed have one company, with these filings and figures."""
+    company = REAL[name]
+    sec_feed.COMPANIES.clear()
+    sec_feed.COMPANIES[name] = company
+    page = f"CIK{company.cik:010}"
+    sec.answers = {f"https://data.sec.gov/submissions/{page}.json": listing(filed, str(company.cik), older=[f"{page}-submissions-001.json"] if older else [])}
+    if older:
+        sec.answers[f"https://data.sec.gov/submissions/{page}-submissions-001.json"] = listing(older)["filings"]["recent"]
+    if figures:
+        forms = {filing[0]: filing[1] for filing in [*filed, *(older or [])]}
+        for row in (row for units in figures.values() for rows in units.values() for row in rows):
+            row["form"] = forms.get(row["accn"], row["form"])
+        sec.answers[f"https://data.sec.gov/api/xbrl/companyfacts/{page}.json"] = {"cik": company.cik, "facts": {company.names: {
+            concept: {"units": units} for concept, units in figures.items()}}}
+    return list(sec.answers)
+
+
+def shown(root, dataset):
+    return {(e["item"], e["unit"], e["period_type"], e["period"]): e["value"] for e in held(root, dataset)}
+
+
+def test_every_company_we_agreed_is_there_with_its_forms():
+    assert {name: (company.cik, company.forms) for name, company in REAL.items()} == {
+        "Infosys": (1067491, ("6-K", "20-F")), "Wipro": (1123799, ("6-K", "20-F")), "HDFC Bank": (1144967, ("6-K", "20-F")),
+        "ICICI Bank": (1103838, ("6-K", "20-F")), "Dr. Reddy's": (1135951, ("6-K", "20-F")),
+        "Novelis": (1304280, ("8-K", "10-Q", "10-K")), "Tata Motors": (926042, ("6-K", "20-F")), "Vedanta": (1370431, ("6-K", "20-F")),
+        "Accenture": (1467373, ("8-K", "10-Q", "10-K")), "Cognizant": (1058290, ("8-K", "10-Q", "10-K")),
+        "EPAM": (1352010, ("8-K", "10-Q", "10-K")), "Genpact": (1398659, ("8-K", "10-Q", "10-K"))}
+
+
+def test_rupees_stay_apart_from_the_companys_own_conversion(sec, run, tmp_path):
+    filing = "0000950170-25-000001"
+    year = {"filing": filing, "end": "2025-03-31", "start": "2024-04-01"}
+    serve(sec, "Wipro", [(filing, "20-F", "2025-05-22", "2025-05-22T14:00:00.000Z", "2025-03-31", "20-F")], {
+        "Revenue": {"INR": [fact(890884000000, **year)], "USD": [fact(10428000000, **year)]},
+        "BasicEarningsLossPerShare": {"INR/shares": [fact(12.56, **year)], "USD/shares": [fact(0.15, **year)]}})
+    run()
+    item, period = "Wipro, group, IFRS", ("financial year", "2024-25")
+    assert shown(tmp_path, "revenue") == {
+        (item, "million rupees", *period): 890884, (item, "million US dollars (the company's conversion)", *period): 10428}
+    assert shown(tmp_path, "earnings_per_share") == {
+        (item, "rupees a share", *period): 12.56, (item, "US dollars a share (the company's conversion)", *period): 0.15}
+
+
+def test_hdfc_bank_has_deposits_and_a_half_year_from_a_6k(sec, run, tmp_path):
+    filing = "0001193125-23-000001"
+    serve(sec, "HDFC Bank", [(filing, "6-K", "2023-12-01", "2023-12-01T14:00:00.000Z", "2023-09-30", "INTERIM")], {
+        "Revenues": {"INR": [fact(1000000000, "2023-09-30", filing, "2023-04-01")]},
+        "Deposits": {"INR": [fact(27110953900000, "2023-03-31", filing)]}})
+    run()
+    assert shown(tmp_path, "revenue") == {("HDFC Bank, group, US GAAP", "million rupees", "half year", "2023-04 to 2023-09"): 1000}
+    assert shown(tmp_path, "deposits") == {("HDFC Bank, group, US GAAP", "million rupees", "financial year", "2022-23"): 27110953.9}
+
+
+def test_icici_bank_has_a_list_but_its_figures_are_not_asked_for(sec, run, tmp_path):
+    asked = serve(sec, "ICICI Bank", [("0001103838-26-000001", "6-K", "2026-10-22", "2026-10-22T14:00:00.000Z", "2026-09-30", "RESULTS")], None)
+    run()
+    assert sec.asked == asked
+    assert [row["Company"] for row in sheet(tmp_path, "Filings")] == ["ICICI Bank"]
+
+
+def test_novelis_is_called_novelis_and_has_quarters(sec, run, tmp_path):
+    filing = "0001304280-26-000100"
+    serve(sec, "Novelis", [(filing, "10-Q", "2026-11-05", "2026-11-05T14:00:00.000Z", "2026-09-30", "10-Q")], {
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"USD": [fact(5942000000, "2026-09-30", filing, "2026-07-01")]},
+        "Assets": {"USD": [fact(23009000000, "2026-09-30", filing)]}})
+    run()
+    quarter = ("quarter", "2026-07 to 2026-09")
+    assert shown(tmp_path, "revenue") == {("Novelis, US GAAP", "million US dollars", *quarter): 5942}
+    assert shown(tmp_path, "total_assets") == {("Novelis, US GAAP", "million US dollars", *quarter): 23009}
+    assert "Hindalco" not in json.dumps(held(tmp_path, "revenue"))
+    assert sheet(tmp_path, "Quarterly results")[0]["Company"] == "Novelis"
+
+
+def test_a_peer_abroad_says_so_and_keeps_its_own_year(sec, run, tmp_path):
+    filing = "0001467373-26-000100"
+    serve(sec, "Accenture", [(filing, "10-Q", "2026-12-17", "2026-12-17T14:00:00.000Z", "2026-11-30", "10-Q")], {"Revenues": {"USD": [
+        fact(19436395000, "2026-11-30", filing, "2026-09-01"), fact(69672977000, "2025-08-31", filing, "2024-09-01"),
+        fact(34000000000, "2026-02-28", filing, "2025-09-01")]}, "Assets": {"USD": [fact(5000000, "2026-08-31", filing)]}})
+    run()
+    item = "Overseas peer: Accenture, US GAAP"
+    assert shown(tmp_path, "revenue") == {
+        (item, "million US dollars", "quarter", "2026-09 to 2026-11"): 19436.395,
+        (item, "million US dollars", "year", "2024-09 to 2025-08"): 69672.977,
+        (item, "million US dollars", "half year", "2025-09 to 2026-02"): 34000}
+    assert {e["financial_year"] for e in held(tmp_path, "revenue") if e["period_type"] == "year"} == {"2025"}
+    assert shown(tmp_path, "total_assets") == {(item, "million US dollars", "year", "2025-09 to 2026-08"): 5}
+    assert [row["Period type"] for row in sheet(tmp_path, "Yearly results")] == ["year", "year"]
+    status = Tables(tmp_path, FEEDS["sec"]).status(FRIDAY)
+    assert (status["first_month"], status["last_month"], status["companies"]) == ("2024-09", "2026-11", [])
+
+
+OLD = [("0001104659-12-000001", "10-Q", "2012-06-28", "2012-06-28T10:30:00.000Z", "2012-05-31", "10-Q")]
+
+
+def with_an_older_list(sec):
+    return serve(sec, "Accenture", [("0001467373-26-000100", "10-Q", "2026-12-17", "2026-12-17T14:00:00.000Z", "2026-11-30", "10-Q")],
+                 {"Revenues": {"USD": [fact(7000000000, "2012-05-31", OLD[0][0], "2012-03-01")]}}, older=OLD)
+
+
+def test_the_time_of_an_older_filing_comes_from_the_older_list(sec, run, tmp_path):
+    asked = with_an_older_list(sec)
+    run()
+    assert sorted(sec.asked) == sorted(asked)
+    [entry] = held(tmp_path, "revenue")
+    assert (entry["filing_number"], entry["known_at"]) == (OLD[0][0], "2012-06-28T16:00:00+05:30")
+
+
+def test_older_lists_are_not_asked_for_if_no_figure_needs_them(sec, run):
+    asked = with_an_older_list(sec)
+    sec.answers[asked[-1]]["facts"]["us-gaap"] = {"Revenues": {"units": {"USD": [fact(1000000, "2026-11-30", "0001467373-26-000100", "2026-09-01")]}}}
+    run()
+    assert asked[1] not in sec.asked
+
+
+def test_a_figure_whose_filing_is_on_no_list_is_reported(sec):
+    with_an_older_list(sec)
+    rows = sec.answers["https://data.sec.gov/api/xbrl/companyfacts/CIK0001467373.json"]["facts"]["us-gaap"]["Revenues"]["units"]["USD"]
+    rows += [{**fact(1, "2011-05-31", "0000000000-11-000001", "2011-03-01"), "form": "10-Q"}, {**fact(1, "2011-05-31", "0000000000-11-000002", "2011-03-01"), "form": "DEF 14A"}]
+    [(_, _), figures] = FEEDS["sec"].tables(FRIDAY)
+    told = FEEDS["sec"].fetch(*figures, lambda content: None).needs_review
+    assert "1 filing with figures is on no list, so its figures are left out: 0000000000-11-000001" in told
+
+
+def test_older_filings_come_with_history_and_are_in_the_excel_file(sec, tmp_path):
+    with_an_older_list(sec)
+    feed = FEEDS["sec"]
+    tables = feed.history(FRIDAY)
+    assert tables == [*feed.tables(FRIDAY), ("Accenture older filings", 1)]
+    assert [r["error"] for r in collect(tmp_path, feed, tables, attempts=1)] == [None] * 3
+    update(tmp_path)
+    export(tmp_path, feed)
+    assert [row["Filing number"] for row in sheet(tmp_path, "Filings")] == ["0001467373-26-000100", OLD[0][0]]
+
+
+def test_a_company_that_left_the_us_is_asked_for_only_once(sec, tmp_path, monkeypatch):
+    monkeypatch.setattr(notify, "send", lambda message: None)
+    filing = "0000950170-23-000001"
+    asked = serve(sec, "Tata Motors", [(filing, "20-F", "2023-07-31", "2023-07-31T14:00:00.000Z", "2023-03-31", "20-F")], {
+        "Revenue": {"INR": [fact(3442205300000, "2023-03-31", filing, "2022-04-01")]}})
+    for _ in range(2):
+        sec.new_run()
+        assert main(["--data-dir", str(tmp_path), "--feed", "sec"]) == 0
+    assert sec.asked == asked
+    assert shown(tmp_path, "revenue") == {("Tata Motors, group, IFRS", "million rupees", "financial year", "2022-23"): 3442205.3}
+    assert len(sheet(tmp_path, "Filings")) == 1
+
+
+def test_the_page_can_tell_the_accounting_standards_apart(run, tmp_path):
+    run()
+    rows = Tables(tmp_path, FEEDS["sec"]).figures("revenue", "million US dollars", FRIDAY)["rows"]
+    assert {row["standard"] for row in rows} == {"IFRS"}
+
+
+def test_a_figure_left_out_for_its_period_is_not_called_missing(sec):
+    filing = "0001304280-26-000001"
+    serve(sec, "Novelis", [(filing, "10-Q", "2026-02-11", "2026-02-11T14:00:00.000Z", "2025-12-31", "10-Q")], {
+        concept: {"USD": [fact(5000000, "2025-12-31", filing, "2025-04-01")]} for concept in REAL["Novelis"].items.values()})
+    [(_, _), figures] = FEEDS["sec"].tables(FRIDAY)
+    found = FEEDS["sec"].fetch(*figures, lambda content: None)
+    assert (found.needs_review, found.odd_periods, found.counts) == ([], 5, [])
+
+
+def test_the_same_number_with_fewer_digits_is_not_a_change_by_the_company(sec, run, tmp_path):
+    first, second = "0001058290-14-000001", "0001058290-15-000001"
+    quarter = {"end": "2014-03-31", "start": "2014-01-01"}
+    serve(sec, "Cognizant", [(second, "10-Q", "2015-05-04", "2015-05-04T14:00:00.000Z", "2015-03-31", "10-Q"),
+                             (first, "10-Q", "2014-05-07", "2014-05-07T14:00:00.000Z", "2014-03-31", "10-Q")],
+          {"NetIncomeLoss": {"USD": [fact(348878000, filing=first, **quarter), fact(348900000, filing=second, **quarter)]}})
+    run()
+    assert [(e["value"], e["only_digits_differ"]) for e in held(tmp_path, "net_profit")] == [(348.878, None), (348.9, True)]
+    assert Tables(tmp_path, FEEDS["sec"]).changes(FRIDAY)["total"] == 0

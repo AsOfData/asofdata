@@ -3,8 +3,8 @@ import { dayName, monthName, shortMonth } from './logic.js'
 
 const UNKNOWN = '–'
 const digits = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 20 })
-const STEPS = { month: 1, quarter: 3, 'half year': 6, 'financial year': 12 } // months from one to the next
-const KINDS = { month: 'Months', quarter: 'Quarters', 'half year': 'Half years', 'financial year': 'Financial years', date: 'Dates' }
+const STEPS = { month: 1, quarter: 3, 'half year': 6, 'financial year': 12, year: 12 } // months from one to the next
+const KINDS = { month: 'Months', quarter: 'Quarters', 'half year': 'Half years', 'financial year': 'Financial years', year: 'Years', date: 'Dates' }
 
 // Every digit as the source printed it. Nothing is rounded, and a blank is not zero.
 export const exact = (value) => (value == null ? UNKNOWN : digits.format(value))
@@ -60,6 +60,15 @@ export function ranking(rows, wanted = null) {
   const found = items.filter((row) => row.period === period).map(({ item, value }) => ({ item, value }))
   return found.length ? { period, rows: found.sort((a, b) => b.value - a.value) } : null
 }
+
+// The rows of items with the same accounting standard as this one, if the feed has standards: others do not compare.
+export function alike(rows, item) {
+  const standard = rows.find((row) => row.item === item)?.standard
+  return rows.filter((row) => row.standard === standard)
+}
+
+// What was picked, and what the feed shows first where nothing was.
+export const wantedOf = (picks, start = {}) => Object.fromEntries(Object.entries(picks).map(([key, value]) => [key, value || start[key] || value]))
 
 // The largest total, which is India's. A table without totals starts with its first item.
 export function firstItem(rows) {

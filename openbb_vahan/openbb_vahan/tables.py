@@ -53,6 +53,7 @@ def _day(moment: str) -> str:
 def _shown(entry: Entry) -> Row:
     """What the page may have of a value. Every field is named, so a new one in the files stays out."""
     return {**{name: entry[name] for name in SAME},
+            **({"standard": entry["accounting_standard"]} if "accounting_standard" in entry else {}),
             "first_seen": _day(entry["first_seen_at"]), "known_on": _day(entry["known_at"]),
             "known_from": KNOWN_FROM[entry["known_on_basis"]], **{name: entry[name] for name in CHANGE}}
 

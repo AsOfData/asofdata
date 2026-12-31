@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import cache
@@ -84,7 +84,6 @@ COMPANIES = {
     "Infosys": Company(1067491, "Infosys, group", _ifrs("RevenueFromContractsWithCustomers"), currency="USD"),
     "Wipro": Company(1123799, "Wipro, group", _ifrs("Revenue")),
     "HDFC Bank": Company(1144967, "HDFC Bank, group", _us("Revenues", ALL_EQUITY, deposits="Deposits"), "us-gaap"),
-    "ICICI Bank": Company(1103838, "ICICI Bank, group", {}, "us-gaap"),  # the SEC has no ready-made figures of it
     "Dr. Reddy's": Company(1135951, "Dr. Reddy's, group", _ifrs("Revenue")),
     # Hindalco owns all of it, so it has no shares to give earnings for. Its figures are not Hindalco's.
     "Novelis": Company(1304280, "Novelis", {k: v for k, v in _us(REVENUE, ALL_EQUITY).items() if k != "earnings_per_share"},
@@ -224,7 +223,7 @@ def new_run() -> None:
         held.cache_clear()
 
 
-def _tables(now: datetime) -> list[Table]:
+def _plan(now: datetime, found: dict[str, Listed]) -> list[Table]:
     """Each list, and the figures as of the last Sunday or report, whichever is later.
 
     The figures can be ready some days after the filing, so every Sunday looks again.
@@ -232,13 +231,33 @@ def _tables(now: datetime) -> list[Table]:
     today = now.astimezone(IST).date()
     sunday = today - timedelta(days=(today.weekday() + 1) % 7)
     tables = []
-    for name, found in listed().items():
-        tables.append((name + LIST, int(f"{today:%Y%m%d}")))
-        if not found.error and COMPANIES[name].items:
-            look = max([sunday, *(filing.filed for filing in found.filings if _kind(filing.form) in REPORTS and filing.filed <= today)])
+    for name, held in found.items():
+        tables.append(_list_today(name, now))
+        if not held.error:
+            look = max([sunday, *(filing.filed for filing in held.filings if _kind(filing.form) in REPORTS and filing.filed <= today)])
             tables.append((name + FIGURES, int(f"{look:%Y%m%d}")))
     gone = {name: int(f"{company.left:%Y%m%d}") for name, company in COMPANIES.items() if company.left}
     return tables + [(name + kind, day) for name, day in gone.items() for kind in (CLOSED, FIGURES)]
+
+
+def _list_today(name: str, now: datetime) -> Table:
+    return name + LIST, int(f"{now.astimezone(IST):%Y%m%d}")
+
+
+def _tables(now: datetime) -> list[Table]:
+    return _plan(now, listed())
+
+
+def _tables_from(now: datetime, saved: Callable[[Table], bytes | None]) -> list[Table] | None:
+    """The same from the lists that this run saved, or None if one is not there."""
+    found = {}
+    for name, company in COMPANIES.items():
+        if not company.left:
+            content = saved(_list_today(name, now))
+            if content is None:
+                return None
+            found[name] = read_list(name, content)
+    return _plan(now, found)
 
 
 def _history(now: datetime) -> list[Table]:
@@ -345,7 +364,7 @@ def read_figures(name: str, content: bytes, found: Listed) -> Reading:
     review = list(_missing(company, list(known.values()), used, named))
     if unlisted:
         review.append(f"{_many(len(unlisted), 'filing')} with figures {'is' if len(unlisted) == 1 else 'are'} on no list, "
-                      f"so its figures are left out: {', '.join(sorted(unlisted))}")
+                      f"so they are left out: {', '.join(sorted(unlisted))}")
     return Reading(list(counts.values()), address=FIGURES_PAGE.format(company.cik), odd_periods=odd, needs_review=review,
                    filings=[filing for filing in known.values() if filing.number in used])
 
@@ -415,5 +434,5 @@ SEC = Feed(
     page=load_page("sec"), additive=False, frequency="A", decimals=True, own_years=True, time_limit=20 * 60, attempts=2, once=True, looks=LIST,
     # Cognizant, for one, went from thousands to whole millions. That does not change a number.
     printed_to={"million US dollars": Decimal(1), "million rupees": Decimal(1)},
-    history=_history, run="morning", describe=_describe, filing_of=lambda entity: entity.split(IN)[1], list_of=_list_of,
+    tables_from=_tables_from, history=_history, run="morning", describe=_describe, filing_of=lambda entity: entity.split(IN)[1], list_of=_list_of,
 )

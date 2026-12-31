@@ -235,10 +235,11 @@ The `sec` feed (number 5) reads what companies file with the [US Securities and 
 |---|---|---|
 | Infosys, Wipro, Dr. Reddy's | 6-K, 20-F | Yearly, IFRS |
 | HDFC Bank | 6-K, 20-F | Yearly, US rules |
-| ICICI Bank | 6-K, 20-F | None at the SEC, so only its list of filings |
 | Novelis, which belongs to Hindalco | 8-K, 10-Q, 10-K | Quarterly and yearly, US rules. Never shown as Hindalco's own |
 | Tata Motors and Vedanta, which left the US | 6-K, 20-F | Yearly, IFRS. Asked for once |
 | Accenture, Cognizant, EPAM, Genpact | 8-K, 10-Q, 10-K | Quarterly and yearly, US rules. Labelled "Overseas peer" |
+
+It asks at most twice a second. A morning takes one question for each company that still files, and one more for new figures. Once all is saved, the looks at 7, 8 and 9 am ask nothing.
 
 **Add `--feed sec --history` once** to save the older files of filings too.
 

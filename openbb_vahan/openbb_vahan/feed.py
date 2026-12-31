@@ -206,6 +206,9 @@ class Feed:
     # filing is then a version of its own, known from when that filing became public.
     filing_of: Callable[[str], str] | None = None
     list_of: Callable[[str, bytes], list[Filing] | None] | None = None  # reads a saved list of filings, for the Excel file
+    # What a run collects, from the lists of files it has saved, or None if they are not all there. With this, a later look
+    # at a finished run asks the source nothing.
+    tables_from: Callable[[datetime, Callable[[Table], bytes | None]], list[Table] | None] | None = None
     run: str = "evening"  # which of the RUNS collects it
     workbook: bool = True  # whether it has an Excel file of its own, besides the JSON
     beside: Feed | None = None  # companies' own figures, which this feed's Excel file sets against its official ones

@@ -12,7 +12,7 @@ import pytest
 import requests
 from keyring.errors import KeyringError
 
-from openbb_vahan import collector, notify, polite, sec_feed
+from openbb_vahan import collector, notify, polite, schedule, sec_feed
 from openbb_vahan.archive import ArchiveError
 from openbb_vahan.client import IST
 from openbb_vahan.collector import collect, main
@@ -442,7 +442,7 @@ def shown(root, dataset):
 def test_every_company_we_agreed_is_there_with_its_forms():
     assert {name: (company.cik, company.forms) for name, company in REAL.items()} == {
         "Infosys": (1067491, ("6-K", "20-F")), "Wipro": (1123799, ("6-K", "20-F")), "HDFC Bank": (1144967, ("6-K", "20-F")),
-        "ICICI Bank": (1103838, ("6-K", "20-F")), "Dr. Reddy's": (1135951, ("6-K", "20-F")),
+        "Dr. Reddy's": (1135951, ("6-K", "20-F")),
         "Novelis": (1304280, ("8-K", "10-Q", "10-K")), "Tata Motors": (926042, ("6-K", "20-F")), "Vedanta": (1370431, ("6-K", "20-F")),
         "Accenture": (1467373, ("8-K", "10-Q", "10-K")), "Cognizant": (1058290, ("8-K", "10-Q", "10-K")),
         "EPAM": (1352010, ("8-K", "10-Q", "10-K")), "Genpact": (1398659, ("8-K", "10-Q", "10-K"))}
@@ -470,13 +470,6 @@ def test_hdfc_bank_has_deposits_and_a_half_year_from_a_6k(sec, run, tmp_path):
     run()
     assert shown(tmp_path, "revenue") == {("HDFC Bank, group, US GAAP", "million rupees", "half year", "2023-04 to 2023-09"): 1000}
     assert shown(tmp_path, "deposits") == {("HDFC Bank, group, US GAAP", "million rupees", "financial year", "2022-23"): 27110953.9}
-
-
-def test_icici_bank_has_a_list_but_its_figures_are_not_asked_for(sec, run, tmp_path):
-    asked = serve(sec, "ICICI Bank", [("0001103838-26-000001", "6-K", "2026-10-22", "2026-10-22T14:00:00.000Z", "2026-09-30", "RESULTS")], None)
-    run()
-    assert sec.asked == asked
-    assert [row["Company"] for row in sheet(tmp_path, "Filings")] == ["ICICI Bank"]
 
 
 def test_novelis_is_called_novelis_and_has_quarters(sec, run, tmp_path):
@@ -539,7 +532,7 @@ def test_a_figure_whose_filing_is_on_no_list_is_reported(sec):
     rows += [{**fact(1, "2011-05-31", "0000000000-11-000001", "2011-03-01"), "form": "10-Q"}, {**fact(1, "2011-05-31", "0000000000-11-000002", "2011-03-01"), "form": "DEF 14A"}]
     [(_, _), figures] = FEEDS["sec"].tables(FRIDAY)
     told = FEEDS["sec"].fetch(*figures, lambda content: None).needs_review
-    assert "1 filing with figures is on no list, so its figures are left out: 0000000000-11-000001" in told
+    assert "1 filing with figures is on no list, so they are left out: 0000000000-11-000001" in told
 
 
 def test_older_filings_come_with_history_and_are_in_the_excel_file(sec, tmp_path):
@@ -590,3 +583,52 @@ def test_the_same_number_with_fewer_digits_is_not_a_change_by_the_company(sec, r
     run()
     assert [(e["value"], e["only_digits_differ"]) for e in held(tmp_path, "net_profit")] == [(348.878, None), (348.9, True)]
     assert Tables(tmp_path, FEEDS["sec"]).changes(FRIDAY)["total"] == 0
+
+
+# How much it asks
+
+
+@pytest.fixture
+def morning(sec, tmp_path, monkeypatch):
+    """One look of the scheduled morning run, on the made-up site."""
+    monkeypatch.setattr(notify, "send", lambda message: None)
+    monkeypatch.setattr(schedule, "_wait_for_the_evening", lambda run: None)
+
+    def look(hour):
+        sec.day = datetime(2027, 1, 1, hour, tzinfo=IST)
+        monkeypatch.setattr(schedule, "datetime", sec_feed.datetime)
+        sec.new_run()
+        sec.asked.clear()
+        assert schedule.main(["run", "--run", "morning", "--data-dir", str(tmp_path)]) in (0, 1)
+        return list(sec.asked)
+
+    return look
+
+
+def test_once_all_is_saved_the_later_looks_ask_nothing(morning):
+    assert morning(6) == [LIST_PAGE, FACTS_PAGE]
+    assert [morning(7), morning(8), morning(9)] == [[], [], []]
+
+
+def test_a_later_look_asks_again_for_what_failed(morning, sec):
+    figures = sec.answers.pop(FACTS_PAGE)
+    morning(6)
+    sec.answers[FACTS_PAGE] = figures
+    assert morning(7) == [LIST_PAGE, FACTS_PAGE]
+    assert morning(8) == []
+
+
+def test_a_later_look_asks_again_if_the_list_failed(morning, sec):
+    listed = sec.answers.pop(LIST_PAGE)
+    morning(6)
+    sec.answers[LIST_PAGE] = listed
+    assert morning(7) == [LIST_PAGE, FACTS_PAGE]
+
+
+def test_the_next_morning_asks_for_the_list_again(morning, sec, tmp_path):
+    morning(6)
+    sec.day = datetime(2027, 1, 2, 6, tzinfo=IST)
+    sec.new_run()
+    sec.asked.clear()
+    schedule.main(["run", "--run", "morning", "--data-dir", str(tmp_path)])
+    assert sec.asked == [LIST_PAGE]

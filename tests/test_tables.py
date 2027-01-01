@@ -163,6 +163,19 @@ def test_company_results_say_whether_the_quarters_add_up_and_need_review(oil, tm
     assert year["known_from"] == "the company's filing"
 
 
+def test_it_says_what_a_collection_brought(oil, tmp_path):
+    before, now = "2026-12-27T20:00:00+05:30", "2026-12-28T16:16:59+05:30"
+    old = entry("fuel_use", "MS", "2026-09", 5, first_seen_at=before, known_at=before)
+    put(tmp_path, "ppac", old, entry("fuel_use", "MS", "2026-09", 6, version=2, previous_value=5, difference=1), entry("fuel_use", "MS", "2026-10", 7),
+        entry("fuel_use", "HSD", "2026-09", 8.1, version=2, previous_value=8.12, difference=-0.02, only_digits_differ=True))
+    moved = oil.figures("fuel_use", TONNES, NOW, since=datetime.fromisoformat(before))["moved"]
+    assert [(row["item"], row["period"], row["version"], row["difference"]) for row in moved] == [("MS", "2026-10", 1, None), ("MS", "2026-09", 2, 1)]
+    assert oil.figures("fuel_use", TONNES, NOW)["moved"] is None
+    with pytest.raises(ValueError, match="time zone"):
+        oil.figures("fuel_use", TONNES, NOW, since=datetime(2026, 12, 27))
+    assert oil.figures("fuel_use", TONNES, NOW, since=datetime.fromisoformat(now))["moved"] == []
+
+
 def test_ppacs_figure_stands_beside_the_companys_own(oil, tmp_path):
     put(tmp_path, "ppac", *(entry("crude_processed", "CPCL-MANALI", f"2026-{m:02}", 900, company="CPCL") for m in (7, 8, 9)))
     put(tmp_path, "companies", filed("crude_processed", "2026-07 to 2026-09", 2.701))
@@ -333,6 +346,7 @@ def ask(site, path, **params):
 def test_the_server_answers_each_part_of_the_workbench(site):
     assert ask(site, "tables").json()["datasets"][0]["id"] == "fuel_use"
     assert ask(site, "figures", dataset="fuel_use", unit=TONNES).json()["rows"][0]["value"] == 19752
+    assert ask(site, "figures", dataset="fuel_use", unit=TONNES, since="2026-12-01T00:00:00+05:30").json()["moved"][0]["value"] == 19752
     assert ask(site, "changes").json()["rows"] == []
     assert ask(site, "companies").json()["results"] == []
     assert ask(site, "said").json() == {"promises": [], "statements": [], "waiting": 0}
@@ -348,6 +362,7 @@ def test_a_question_for_another_kind_of_feed_gets_a_clear_answer(site):
 def test_the_feed_list_has_the_credit_and_no_address_of_a_source(site):
     feeds = {feed["id"]: feed for feed in site("/api/feeds").json()}
     assert feeds["ppac"]["credit"] == CREDIT
+    assert {name: feed["said"] for name, feed in feeds.items()} == {"vahan": False, "companies": False, "government": False, "ppac": True, "sec": False}
     for name in ("ppac", "companies", "government"):
         assert "http" not in json.dumps(feeds[name]) and "ppac.gov" not in json.dumps(feeds[name])
 

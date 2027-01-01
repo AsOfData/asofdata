@@ -98,7 +98,7 @@ def _routes(feeds: dict[str, Feed], archives: dict[str, Archive | Tables], gold:
 
     @api.get("/feeds")
     def feed_list() -> list[dict[str, Any]]:
-        return [{"id": key, "number": feed.number, **feed.page, **_state(archives[key])} for key, feed in feeds.items()]
+        return [{"id": key, "number": feed.number, "said": bool(feed.quotes), **feed.page, **_state(archives[key])} for key, feed in feeds.items()]
 
     @api.get("/gold")
     def gold_results() -> dict[str, Any]:
@@ -151,8 +151,8 @@ def _tables_routes() -> APIRouter:
         return archive.overview(as_of or datetime.now(IST))
 
     @api.get("/figures")
-    def figures(archive: Many, dataset: str, unit: str, as_of: datetime | None = None) -> dict[str, Any]:
-        return archive.figures(dataset, unit, as_of or datetime.now(IST))
+    def figures(archive: Many, dataset: str, unit: str, as_of: datetime | None = None, since: datetime | None = None) -> dict[str, Any]:
+        return archive.figures(dataset, unit, as_of or datetime.now(IST), since)
 
     @api.get("/changes")
     def changes(archive: Many, dataset: str | None = None, as_of: datetime | None = None) -> dict[str, Any]:

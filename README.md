@@ -385,7 +385,7 @@ To read the copy on Hugging Face instead, so the archive does not have to be on 
 Open http://127.0.0.1:7300. If you set up `.venv` before the dashboard was added, repeat the `uv pip install` line above first.
 
 - **Feeds:** every feed we collect, with its source, history, last collection and status. Search by name, category, source, table or company. One set in under another is shown inside it.
-- **Workbench:** one screen for every feed. The frame, the menu, Replay, saved views and export stay the same; the panels change with the feed. For Vahan they follow the sector, company, month and period you pick, and you can compare any two on one scale. For oil and gas they follow the table, item and period; see [below](#oil-and-gas-in-the-workbench). **How to read this** explains each panel and lists the keys.
+- **Workbench:** one screen for every feed. The frame, the menu, Replay, saved views and export stay the same; the panels change with the feed. For Vahan they follow the sector, company, month and period you pick, and you can compare any two on one scale. Oil and gas and SEC filings have the same layout, and follow the table, unit, item and period; see [below](#oil-and-gas-in-the-workbench). **How to read this** explains each panel and lists the keys.
 - **Market mix:** the source's exact names. The Workbench joins them into plain families.
 - **Replay:** move the slider to see only what was known at an earlier collection.
 - **What changed:** compares two collections, including late changes to finished months.
@@ -398,6 +398,12 @@ It only reads the archive and only answers on this PC. The page itself loads not
 ### Oil and gas in the Workbench
 
 Pick **Oil and gas (PPAC)** under Feeds. It reads the JSON files the collector makes in `exports/ppac`, `exports/companies` and `exports/government`. **Workbench** shows any of PPAC's tables; **Company** shows companies' results beside PPAC's figures; **Promises and statements** and **What changed** do what they say. The company filings and government statements are feeds too, listed under it.
+
+The panels are those of the vehicle Workbench, with three differences, so that no number is made up:
+
+- **What makes up the total**, **Who is winning** and every share appear only if the parts add up to the total the source printed. Imports and exports, or companies in the SEC feed, have no such total, so **Who is growing** shows each one's own growth instead.
+- **Only things that compare are set beside each other:** the same table, unit and accounting standard. The list of companies shows all of them, in a group for each.
+- **Every period** and **What the source changed** are extra panels at the bottom, because these figures go back years.
 
 - **It shows no links, file names or fingerprints**, and does not send them to the browser. `tables.py` names every field the page may have, so a new one in the files stays out. We keep the sources in the JSON and Excel files.
 - **Numbers are as printed.** Nothing is rounded, a missing month is a gap, and a blank is a dash. A company's crude processed is added up from its refineries, not taken from PPAC's company totals.
@@ -432,7 +438,7 @@ Then add `--gold-dataset OWNER/NAME` to either command above.
 | Its data | In the page file | Example | Also needs |
 |---|---|---|---|
 | One number a month for each company, which adds up | `"workbench": "months"` | `vahan.json` | Its companies in `sector_map.csv` |
-| Many tables in different units, or prices and levels, which do not add up | `"workbench": "tables"` | `ppac.json` | `describe` in the feed, because it reads the JSON files |
+| Many tables in different units, or prices and levels, which do not add up | `"workbench": "tables"` | `ppac.json` | `describe` in the feed, because it reads the JSON files. In the page file, `item_word` names what the rows are, and `lists_all_units` lists companies that report in other units too |
 | Filings of an official register, each with versions of its own | `"workbench": "tables"` | `sec.json` | `filing_of` and `list_of` in the feed |
 | Something that belongs beside another feed's figures | `"part_of": {"feed": ..., "view": ...}` | `companies.json` | The other feed to name it in `beside` or `quotes` |
 

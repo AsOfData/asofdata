@@ -1,0 +1,41 @@
+{
+  "workbench": "tables",
+  "name": "SEC filings",
+  "category": "Company filings",
+  "source": "US Securities and Exchange Commission filings",
+  "source_short": "SEC, public",
+  "cadence": "Quarterly and yearly, looked for daily",
+  "about": "What Indian companies listed in the US, Novelis and overseas rivals of Indian IT file there: revenue, profit, assets and cash flow.",
+  "credit": "Source: US Securities and Exchange Commission filings. Compiled by AsOfData.",
+  "caution": "Figures are as filed, for the whole group. Novelis belongs to Hindalco, but these are not Hindalco’s results. Indian companies print the newest year in US dollars too; that is their own conversion. Companies with different accounting standards are not ranked together. “Known on” is when the SEC made the filing public. Results can be known in India days earlier. Nothing is adjusted for share splits, so earnings per share from before one do not compare with later ones. A dash means the filing gives no figure; it is not zero.",
+  "tables": {
+    "revenue": "Revenue",
+    "net_profit": "Net profit, owners’ share",
+    "earnings_per_share": "Basic earnings per share",
+    "total_assets": "Total assets, at the end of the period",
+    "equity": "Total equity, at the end of the period",
+    "operating_cash_flow": "Cash flow from operations",
+    "deposits": "Deposits, at the end of the period"
+  },
+  "headlines": [
+    { "title": "Infosys revenue", "table": "revenue", "item": "Infosys, group, IFRS", "unit": "million US dollars", "period_type": "financial year" },
+    { "title": "Wipro revenue", "table": "revenue", "item": "Wipro, group, IFRS", "unit": "million rupees", "period_type": "financial year" },
+    { "title": "HDFC Bank revenue", "table": "revenue", "item": "HDFC Bank, group, US GAAP", "unit": "million rupees", "period_type": "financial year" },
+    { "title": "Dr. Reddy’s revenue", "table": "revenue", "item": "Dr. Reddy's, group, IFRS", "unit": "million rupees", "period_type": "financial year" },
+    { "title": "Novelis revenue", "table": "revenue", "item": "Novelis, US GAAP", "unit": "million US dollars", "period_type": "financial year" }
+  ],
+  "items": {},
+  "companies": {
+    "Infosys": { "symbol": "INFY", "name": "Infosys Limited" },
+    "Wipro": { "symbol": "WIPRO", "name": "Wipro Limited" },
+    "HDFC Bank": { "symbol": "HDFCBANK", "name": "HDFC Bank Limited" },
+    "Dr. Reddy's": { "symbol": "DRREDDY", "name": "Dr. Reddy's Laboratories Limited" },
+    "Novelis": { "symbol": "HINDALCO", "name": "Hindalco Industries Limited, the parent of Novelis" },
+    "Tata Motors": { "symbol": "TMPV", "name": "Tata Motors Passenger Vehicles Limited, before its 2025 split" },
+    "Vedanta": { "symbol": "VEDL", "name": "Vedanta Limited" }
+  },
+  "start": {
+    "kind": "financial year",
+    "item": "Infosys, group, IFRS"
+  }
+}

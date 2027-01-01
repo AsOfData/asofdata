@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 import traceback
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -25,10 +26,12 @@ from pathlib import Path
 from huggingface_hub.utils import disable_progress_bars
 
 from openbb_vahan import collector, restore_test
+from openbb_vahan.archive import raw_name
 from openbb_vahan.client import IST
 from openbb_vahan.cloud import is_dataset_name
-from openbb_vahan.feed import Feed
+from openbb_vahan.feed import Feed, Table
 from openbb_vahan.feeds import FEEDS
+from openbb_vahan.record_index import saved_records
 from openbb_vahan.turns import only_one
 
 log = logging.getLogger(__name__)
@@ -106,7 +109,8 @@ def _is_due(root: Path, run: Run, feed: Feed, now: datetime) -> bool:
 def _is_saved(root: Path, feed: Feed, since: datetime, now: datetime) -> bool:
     """Whether every table of a feed has been saved since then, or ever if its files never change."""
     if feed.once:
-        return not collector.not_saved(root, feed, feed.tables(now), since)
+        tables = feed.tables_from(now, _saved_since(root, feed, since)) if feed.tables_from else None
+        return not collector.not_saved(root, feed, feed.tables(now) if tables is None else tables, since)
     saved = set()
     for day in {since.date(), now.date()}:
         for path in (root / "captures" / day.isoformat()).glob(f"{feed.id}-*.json"):
@@ -117,6 +121,16 @@ def _is_saved(root: Path, feed: Feed, since: datetime, now: datetime) -> bool:
             except (ValueError, TypeError, KeyError):
                 continue  # damaged, so it does not show that anything was saved
     return saved.issuperset(feed.tables(now))
+
+
+def _saved_since(root: Path, feed: Feed, since: datetime) -> Callable[[Table], bytes | None]:
+    """Gives the original of a table that was saved after a time."""
+    found = {}
+    for text in saved_records(root, feed.id).values():
+        record = json.loads(text)
+        if record["error"] is None and datetime.fromisoformat(record["known_at"]) >= since:
+            found[record["dimension"], record["year"]] = root / raw_name(record["sha256"])
+    return lambda table: found[table].read_bytes() if table in found else None
 
 
 def _wait_for_the_evening(run: Run) -> None:

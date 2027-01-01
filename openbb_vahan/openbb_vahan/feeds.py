@@ -10,6 +10,7 @@ from openbb_vahan.company_feed import FILINGS
 from openbb_vahan.feed import Feed
 from openbb_vahan.government_feed import GOVERNMENT
 from openbb_vahan.ppac_feed import PPAC
+from openbb_vahan.sec_feed import SEC
 from openbb_vahan.vahan_feed import VAHAN
 
-FEEDS: dict[str, Feed] = {feed.id: feed for feed in (VAHAN, FILINGS, GOVERNMENT, PPAC)}  # PPAC's Excel file shows what the two before it have
+FEEDS: dict[str, Feed] = {feed.id: feed for feed in (VAHAN, FILINGS, GOVERNMENT, PPAC, SEC)}  # PPAC's Excel file shows what the two before it have

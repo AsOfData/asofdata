@@ -27,9 +27,16 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from openbb_vahan import drafts
-from openbb_vahan.archive import ArchiveError, exports_folder, is_wrong_half, replace_file, table_name
+from openbb_vahan.archive import (
+    ArchiveError,
+    exports_folder,
+    is_wrong_half,
+    raw_name,
+    replace_file,
+    table_name,
+)
 from openbb_vahan.client import IST
-from openbb_vahan.feed import Feed, Item
+from openbb_vahan.feed import Feed, Filing, Item
 from openbb_vahan.insights import RUN_GAP
 from openbb_vahan.joined import joined_name, open_joined
 from openbb_vahan.record_index import saved_records
@@ -38,9 +45,10 @@ FROM_FILE_NAME = "from file name"
 NEEDS_REVIEW, CONFIRMED = "needs review", "confirmed by a later filing"
 # How a figure from a scan was checked: somebody compared it with the page, or the collector found that it agrees.
 CHECKED, AGREES, ADDS_UP = "checked against the filing", "checked: another filing agrees", "checked: sums agree"
-MONTHS_OF = {"quarter": 3, "half year": 6}
+MONTHS_OF = {"quarter": 3, "half year": 6, "year": 12}  # a year that starts in April is a financial year instead
 COLUMNS = ["entity", "unit", "frequency", "period_start", "value", "source_hash"]
 OUR_DOWNLOAD = "our download"
+REGISTER = "register's time"
 
 Record = dict[str, Any]
 Entry = dict[str, Any]
@@ -117,6 +125,32 @@ def rows_of(root: Path, record: Record) -> list[dict[str, Any]]:
     return rows
 
 
+def _by_filing(root: Path, feed: Feed, records: list[Record]) -> Iterator[tuple[Record, list[dict[str, Any]]]]:
+    """Each filing's own numbers, in the order the filings became public, as if each were a table by itself.
+
+    A later look brings the same filings again. Only what it says differently, or for the first time, counts.
+    """
+    parts = []
+    for record in records:
+        rows: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for row in rows_of(root, record):
+            rows[feed.filing_of(row["entity"])].append(row)  # type: ignore[misc]
+        for number, own in rows.items():
+            about = record["filings"][number]
+            parts.append(({
+                **record, "year": number, "source_url": about["address"],
+                "recovered": {"uploaded_at": about["public_at"], "report": None, "older_date_in_file_name": None, "basis": REGISTER},
+                "filing": {"filing_number": number, "form": about["form"], "accounting_standard": about["standard"],
+                           "board_time": about["board_time"]},
+            }, own))
+    held: dict[tuple[str, str], list[Any]] = {}
+    for part, own in sorted(parts, key=lambda p: (datetime.fromisoformat(p[0]["recovered"]["uploaded_at"]), p[0]["year"], p[0]["known_at"])):
+        said = sorted((row["entity"], row["unit"], row["frequency"], row["period_start"], row["value"]) for row in own)
+        if held.get((part["dimension"], part["year"])) != said:
+            held[part["dimension"], part["year"]] = said
+            yield part, own
+
+
 def plain(value: int | Decimal | None, decimals: bool = False) -> int | float | None:
     """A number as JSON and Excel have them."""
     if value is None:
@@ -144,7 +178,7 @@ def financial_year(day: date) -> str:
 
 def _period(frequency: str, start: date) -> tuple[str, str]:
     kinds = {"M": ("month", f"{start:%Y-%m}"), "D": ("date", start.isoformat())}
-    for code, name in (("Q", "quarter"), ("H", "half year")):
+    for code, name in (("Q", "quarter"), ("H", "half year"), ("A", "year")):
         last = start.year * 12 + start.month + MONTHS_OF[name] - 2
         kinds[code] = name, f"{start:%Y-%m} to {last // 12}-{last % 12 + 1:02}"
     if start.month == 4:
@@ -177,14 +211,14 @@ class _Versions:
         years = set()
         for row in rows:
             kind, period = _period(row["frequency"], row["period_start"])
-            if is_wrong_half(kind, period):
+            if is_wrong_half(kind, period) and not self._feed.filing_of:
                 continue
             item = describe(record["dimension"], row["entity"])
             key = item.dataset, item.name, row["unit"], period
             if key in now:
                 raise ArchiveError(f"{record['snapshot_id']} has {item.name} for {period} twice")
             now.add(key)
-            year = financial_year(row["period_start"])
+            year = financial_year(row["period_start"]) if kind != "year" else period[-7:-3]  # named by the year it ends in
             years.add(year)
             self._note(key, row["value"], record, {
                 "source": self._feed.name, "dataset": item.dataset, "company": item.company, "item": item.name,
@@ -236,6 +270,7 @@ class _Versions:
                 fewest and _only_digits_differ(before, value, fewest)),
             "source_url": record["source_url"],
             "raw_sha256": record["sha256"],
+            **record.get("filing", {}),
         })
 
 
@@ -383,6 +418,9 @@ _RESULT_HEAD = ["Company", "Measure", "Item", "Financial year", "Period type", "
 _BESIDE_HEAD = ["Company", "Measure", "Period type", "Period", "Financial year", "PPAC", "Company's own", "Difference", "Unit",
                 "Company's status", "First seen (IST)", "PPAC link", "Company link"]
 
+_FILING_MORE = ["Filing number", "Form", "Accounting standard", "Board approved (IST)"]
+_FILING_HEAD = ["Company", "Form", "About", "Reports on the period to", "Filed on", "Public since (IST)", "First seen (IST)",
+                "Filing number", "Source link"]
 _FUEL_HEAD = ["Company", "Item", "Period type", "Period", "Financial year", "Revenue", "Net profit", "Unit", "Status",
               "PPAC product", "Fuel use is for", "Fuel use", "Fuel use unit", "First seen (IST)", "Company link", "PPAC link"]
 
@@ -556,6 +594,10 @@ def _workbook(feed: Feed, read: _Read, runs: list[_Run], beside: _Read, quotes: 
                                      for row in _source_rows(other, [r for r in quoted.records if "drafts" in r]))]),
         "Run log": (_RUN_HEAD, [_run_row(feed, run) for run in runs]),
     }
+    return _book(sheets)
+
+
+def _book(sheets: dict[str, tuple[list[str], Iterable[Row]]]) -> bytes:
     book = openpyxl.Workbook()
     book.remove(book.worksheets[0])
     for title, (head, rows) in sheets.items():
@@ -563,6 +605,48 @@ def _workbook(feed: Feed, read: _Read, runs: list[_Run], beside: _Read, quotes: 
     out = io.BytesIO()
     book.save(out)
     return out.getvalue()
+
+
+def _with_filing(row: Row, entry: Entry) -> Row:
+    return {**row, "Filing number": entry["filing_number"], "Form": entry["form"], "Accounting standard": entry["accounting_standard"],
+            "Board approved (IST)": _maybe_time(entry["board_time"])}
+
+
+def _filing_rows(root: Path, feed: Feed, records: list[Record]) -> list[Row]:
+    """Every filing on the saved lists, newest first, with the first list we saw it on."""
+    found: dict[str, tuple[Filing, datetime]] = {}
+    for record in _with_new_files(records):
+        try:
+            for filing in feed.list_of(record["dimension"], (root / raw_name(record["sha256"])).read_bytes()) or []:  # type: ignore[misc]
+                found[filing.number] = filing, found.get(filing.number, (filing, record["known_at"]))[1]
+        except OSError as e:
+            raise ArchiveError(f"the saved {record['dimension']} is missing on this PC") from e
+    return [{"Company": filing.company, "Form": filing.form, "About": filing.about, "Reports on the period to": filing.period,
+             "Filed on": filing.filed, "Public since (IST)": _time(filing.public_at), "First seen (IST)": _time(seen),
+             "Filing number": filing.number, "Source link": filing.address}
+            for filing, seen in sorted(found.values(), key=lambda pair: (pair[0].public_at, pair[0].number), reverse=True)]
+
+
+def _filings_workbook(root: Path, feed: Feed, read: _Read, runs: list[_Run]) -> bytes:
+    """The Excel file of a feed that reads filings from an official register."""
+    entries = read.entries
+    latest = latest_versions(entries)
+    value_head, change_head = ([*head, *_FILING_MORE] for head in (_VALUE_HEAD, _CHANGE_HEAD))
+    changes = sorted((e for e in entries if e["version"] > 1), key=lambda e: datetime.fromisoformat(e["known_at"]))
+
+    def results(*kinds: str) -> tuple[list[str], Iterable[Row]]:
+        return value_head, [_with_filing(_value_row(e), e) for e in latest if e["period_type"] in kinds]
+
+    return _book({
+        "Latest values": (value_head, [_with_filing(_value_row(e), e) for e in latest]),
+        "Changes": (change_head, [_with_filing(_change_row(e), e) for e in changes]),
+        "Quarterly results": results("quarter"),
+        "Yearly results": results("financial year", "year"),
+        "Filings": (_FILING_HEAD, _filing_rows(root, feed, read.records)),
+        "Sources": (_SOURCE_HEAD, _source_rows(feed, read.records)),
+        "Run log": ([*_RUN_HEAD, "Odd periods left out"], [
+            {**_run_row(feed, run), "Odd periods left out": sum(r.get("odd_periods", 0) for r in run.records)} for run in runs]),
+    })
 
 
 def _change_text(entry: Entry) -> str:
@@ -586,8 +670,9 @@ def _read(root: Path, feed: Feed) -> _Read:
         raise ValueError(f"{feed.name} does not say what its rows are")
     records = records_of(root, feed.id)
     versions, ours = _Versions(feed), _Versions(feed)
-    for record in _in_order_known(list(_with_new_files(records))):
-        rows = rows_of(root, record)
+    new = list(_with_new_files(records))
+    parts = _by_filing(root, feed, new) if feed.filing_of else ((record, rows_of(root, record)) for record in _in_order_known(new))
+    for record, rows in parts:
         versions.add(record, rows, feed.describe)
         if not _is_recovered(record):
             ours.add(record, rows, feed.describe)
@@ -621,7 +706,7 @@ def export(root: Path, feed: Feed) -> Summary:
     if feed.workbook:
         beside = _read(root, feed.beside) if feed.beside else _Read()
         quotes = [(other, beside if other == feed.beside else _read(root, other)) for other in feed.quotes]
-        workbook = _workbook(feed, read, runs, beside, quotes)
+        workbook = _filings_workbook(root, feed, read, runs) if feed.list_of else _workbook(feed, read, runs, beside, quotes)
     for name, held in files.items():
         content = (json.dumps(held, indent=1, ensure_ascii=False) + "\n").encode()
         if not (folder / name).is_file() or (folder / name).read_bytes() != content:

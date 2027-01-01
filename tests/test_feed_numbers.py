@@ -8,7 +8,7 @@ from archive_maker import FLIGHTS
 from openbb_vahan.feeds import FEEDS
 
 # Add a line for each new feed. Never change or reuse a number: people write them down.
-NUMBERS = {"vahan": 1, "companies": 2, "government": 3, "ppac": 4}
+NUMBERS = {"vahan": 1, "companies": 2, "government": 3, "ppac": 4, "sec": 5}
 EVENING = {"vahan", "companies", "government", "ppac"}
 
 
@@ -28,6 +28,7 @@ def test_a_number_or_a_run_that_makes_no_sense_is_refused(changes):
 
 @pytest.mark.parametrize(("feed", "table", "is_look"), [
     ("companies", "CPCL list of filings", True), ("companies", "CPCL", False), ("companies", "CPCL yearly report", False),
-    ("government", "PIB releases of a month", True), ("government", "PIB release", False), ("vahan", "maker", False)])
+    ("government", "PIB releases of a month", True), ("government", "PIB release", False), ("vahan", "maker", False),
+    ("sec", "Infosys list of filings", True), ("sec", "Infosys ready-made figures", False)])
 def test_every_run_looks_again_at_lists_but_not_at_files(feed, table, is_look):
     assert FEEDS[feed].is_look(table) is is_look

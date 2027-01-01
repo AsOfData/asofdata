@@ -132,7 +132,7 @@ The first read of a table takes about 10 seconds. A warning about `numpy` and `p
 
 ## Run the daily collector
 
-It collects every feed in `feeds.py`: Vahan, [companies' own results](#companies-own-results), [government statements](#promises-and-government-statements), and [PPAC's oil and gas figures](#oil-and-gas-figures-from-ppac). Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
+It collects every feed in `feeds.py`: Vahan, [companies' own results](#companies-own-results), [government statements](#promises-and-government-statements), [PPAC's oil and gas figures](#oil-and-gas-figures-from-ppac), and [US filings of Indian companies](#us-filings-of-indian-companies). Vahan overwrites old counts, so a day that is not saved cannot be fetched again. Once a day, run:
 
 ```powershell
 .venv\Scripts\python.exe -m openbb_vahan.collector --data-dir D:\asofdata-archive
@@ -227,6 +227,40 @@ Its JSON files are in `exports/companies`. In `ppac.xlsx`:
 - **PPAC against company** has PPAC's crude processed, added up from its refineries, next to the company's own figure for the same months.
 - **Company beside fuel use** has a company's revenue and profit next to PPAC's fuel use for its product in the same months. That figure is for **All India**. It is not the company's own sales, and PPAC does not name these companies.
 
+### US filings of Indian companies
+
+The `sec` feed (number 5) reads what companies file with the [US Securities and Exchange Commission](https://www.sec.gov) (SEC). It belongs to the 6 am run.
+
+| Companies | Forms | Ready-made figures |
+|---|---|---|
+| Infosys, Wipro, Dr. Reddy's | 6-K, 20-F | Yearly, IFRS |
+| HDFC Bank | 6-K, 20-F | Yearly, US rules |
+| Novelis, which belongs to Hindalco | 8-K, 10-Q, 10-K | Quarterly and yearly, US rules. Never shown as Hindalco's own |
+| Tata Motors and Vedanta, which left the US | 6-K, 20-F | Yearly, IFRS. Asked for once |
+| Accenture, Cognizant, EPAM, Genpact | 8-K, 10-Q, 10-K | Quarterly and yearly, US rules. Labelled "Overseas peer" |
+
+It asks at most twice a second. A morning takes one question for each company that still files, and one more for new figures. Once all is saved, the looks at 7, 8 and 9 am ask nothing.
+
+**Add `--feed sec --history` once** to save the older files of filings too.
+
+**Save a contact line first.** The SEC asks every program to say whose it is. Run this in the folder the collector runs in, and type a name, a space and an email address:
+
+```powershell
+.venv\Scripts\python.exe -m keyring set asofdata-collector sec-contact
+```
+
+It stays in this PC's password store, and goes only to the SEC. Without it the feed sends nothing, fails, and gives this command.
+
+- **Every run** saves the list of filings. **Ready-made figures** are asked for after a new report and every Sunday, because they can come later than the filing.
+- **Saved figures:** revenue, net profit (owners' share), basic earnings per share, total assets, equity, cash flow from operations, and deposits for HDFC Bank. They stay in the filing's currency. The SEC gives whole dollars and rupees, saved as millions with every digit. Where an Indian company also prints dollars, the unit says it is the company's own conversion.
+- **`known_at` is when the public could first read the filing**, in India's time. `first_seen_at` is when we did. If the SEC gives only a date, the end of that day in New York counts. If a filing came too late in the day, 6 am in New York on its filing date does.
+- **Every filing's version stays**, with its filing number, form and accounting standard. A share split, for example, changes earlier earnings per share.
+- **A company's own year is kept.** One that starts in April is a `financial year`; any other is a `year`, such as `2025-09 to 2026-08`.
+- **Nothing is swapped in.** If a filing does not use the name we look for, the figure stays blank and the **Sources** sheet says so. Periods other than quarters, half years and years are left out, and the run log counts them.
+- **Forms about named people** (3, 4 and 144) and letters with the SEC are left out of our files.
+
+`exports/sec/sec.xlsx` has the latest values, changes, quarterly and yearly results, filings, sources and a run log.
+
 ### Promises and government statements
 
 Two sheets of `ppac.xlsx` hold sentences instead of numbers. The collector copies each one exactly and drafts a row. **A row counts only once a person has approved it.**
@@ -312,7 +346,7 @@ uv pip install --no-deps --reinstall-package openbb-vahan ./openbb_vahan
 - **Once a month** it also [tests the copy on Hugging Face](#testing-the-copy). Exit code 4 means only that test failed.
 - A failed upload alone is not tried again the same evening. The next collection sends what is missing.
 
-**The morning run.** Feeds with `run="morning"` are collected at 6 am IST, with more looks at 7, 8 and 9 am, by a Windows task of their own. Set it up once there is such a feed, with the same command and `--run morning`:
+**The morning run.** Feeds with `run="morning"` are collected at 6 am IST, with more looks at 7, 8 and 9 am, by a Windows task of their own. Set it up with the same command and `--run morning`:
 
 ```powershell
 .venv\Scripts\python.exe -m openbb_vahan.schedule install --run morning --data-dir D:\asofdata-archive --hf-dataset OWNER/NAME
@@ -399,6 +433,7 @@ Then add `--gold-dataset OWNER/NAME` to either command above.
 |---|---|---|---|
 | One number a month for each company, which adds up | `"workbench": "months"` | `vahan.json` | Its companies in `sector_map.csv` |
 | Many tables in different units, or prices and levels, which do not add up | `"workbench": "tables"` | `ppac.json` | `describe` in the feed, because it reads the JSON files |
+| Filings of an official register, each with versions of its own | `"workbench": "tables"` | `sec.json` | `filing_of` and `list_of` in the feed |
 | Something that belongs beside another feed's figures | `"part_of": {"feed": ..., "view": ...}` | `companies.json` | The other feed to name it in `beside` or `quotes` |
 
 3. **Add it** to `FEEDS` in `feeds.py`, with the next free `number`, and add that number to `tests/test_feed_numbers.py`. A number is permanent: never change it or use it again. With `run="morning"` the 6 am run collects it, otherwise the 8 pm run does. It is now in Feeds, the Workbench, Replay, Data health, Export and the lab's list of feeds.

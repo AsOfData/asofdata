@@ -64,7 +64,7 @@ def site(monkeypatch):
         COMPANIES["CPCL"].results: RESULTS, COMPANIES["CPCL"].annual_reports: REPORTS,
         **{COMPANIES[name].results: page for name, page in PAGES.items()}})
 
-    def request(method, url, data=None, timeout=None, allow_redirects=True):
+    def request(method, url, data=None, headers=None, timeout=None, allow_redirects=True):
         fake.asked.append(url)
         reply = requests.Response()
         reply.status_code, reply._content = fake.status, fake.answers.get(url, "%PDF-1.4").encode()
@@ -245,7 +245,7 @@ def test_only_companies_whose_terms_we_read_are_asked():
 
 
 def test_it_runs_before_ppac_which_shows_its_figures_beside_its_own():
-    assert ORDER == ["vahan", "companies", "government", "ppac"]
+    assert ORDER == ["vahan", "companies", "government", "ppac", "sec"]
     assert PPAC.beside is FEEDS["companies"]
     assert FEEDS["companies"].page["part_of"] == {"feed": "ppac", "view": "company"}
     assert FEEDS["companies"].once

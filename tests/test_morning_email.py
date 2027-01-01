@@ -29,7 +29,7 @@ def use(monkeypatch, **feeds):
         monkeypatch.delitem(FEEDS, name)
     for number, (name, changes) in enumerate(feeds.items(), start=5):
         monkeypatch.setitem(FEEDS, name, replace(
-            FLIGHTS, **{"id": name, "name": name.title(), "number": number, "run": "morning", "fetch": works, "attempts": 1} | changes))
+            FLIGHTS, **{"tables": lambda now: [("airline", 2026)], "id": name, "name": name.title(), "number": number, "run": "morning", "fetch": works, "attempts": 1} | changes))
 
 
 def collect(root, *names):

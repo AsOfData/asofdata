@@ -29,11 +29,14 @@ def _check_frequency(frequency: str) -> None:
         raise ValueError(f"{frequency!r} is not one of {', '.join(FREQUENCIES)}")
 
 
-def period_end(frequency: str, start: date) -> date:
-    """The last day of the period that starts on this day."""
+def period_end(frequency: str, start: date, own_years: bool = False) -> date:
+    """The last day of the period that starts on this day.
+
+    own_years: whether a quarter can start in any month, as some companies' years do.
+    """
     if frequency == "D":
         return start
-    if start.day != 1 or (frequency == "Q" and start.month % 3 != 1):
+    if start.day != 1 or (frequency == "Q" and start.month % 3 != 1 and not own_years):
         raise ValueError(f"{start} does not start a period")
     if frequency == "A":  # a year can start in any month, as financial years do
         return start.replace(year=start.year + 1) - timedelta(days=1)
@@ -118,6 +121,22 @@ class Draft:
 
 
 @dataclass(frozen=True)
+class Filing:
+    """A paper that a company gave to an official register."""
+
+    number: str
+    form: str
+    filed: date  # the register's own date for it
+    public_at: datetime  # when anybody could first read it, with a time zone
+    address: str
+    company: str
+    about: str = ""
+    period: date | None = None  # the last day of what it reports on
+    standard: str | None = None  # accounting standard
+    board_time: datetime | None = None  # when the board approved it, if the paper says so
+
+
+@dataclass(frozen=True)
 class Reading:
     """A table's numbers, with what the source says about the whole file."""
 
@@ -130,6 +149,8 @@ class Reading:
     needs_review: list[str] = field(default_factory=list)  # parts that a person must look at, and why
     drafts: list[Draft] = field(default_factory=list)
     decision: dict[str, Any] | None = None  # what a person decided about a draft
+    filings: list[Filing] = field(default_factory=list)  # those the numbers are from, in a feed with `filing_of`
+    odd_periods: int = 0  # numbers left out because their period is not a quarter, half year or year
     again: bool = False  # whether this is another reading of a file we had already read
 
 
@@ -180,6 +201,14 @@ class Feed:
     printed_to: dict[str, Decimal] = field(default_factory=dict)
     once: bool = False  # whether its files never change, so that one we have saved is not asked for again
     looks: str = ""  # with `once`: how the names of its lists of files end. Every run looks at those again
+    own_years: bool = False  # whether its quarters can start in any month, as some companies' years do
+    # For a feed whose one table holds the numbers of many filings: the number of the filing a row is from. Each
+    # filing is then a version of its own, known from when that filing became public.
+    filing_of: Callable[[str], str] | None = None
+    list_of: Callable[[str, bytes], list[Filing] | None] | None = None  # reads a saved list of filings, for the Excel file
+    # What a run collects, from the lists of files it has saved, or None if they are not all there. With this, a later look
+    # at a finished run asks the source nothing.
+    tables_from: Callable[[datetime, Callable[[Table], bytes | None]], list[Table] | None] | None = None
     run: str = "evening"  # which of the RUNS collects it
     workbook: bool = True  # whether it has an Excel file of its own, besides the JSON
     beside: Feed | None = None  # companies' own figures, which this feed's Excel file sets against its official ones

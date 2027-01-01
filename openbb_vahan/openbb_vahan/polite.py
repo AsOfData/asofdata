@@ -15,7 +15,7 @@ REFUSALS = (401, 403, 406, 429)
 
 
 def ask(site: str, method: str, address: str, pause: float, error: type[Exception],
-        data: dict[str, Any] | None = None) -> bytes:
+        data: dict[str, Any] | None = None, headers: dict[str, str] | None = None) -> bytes:
     """One answer, after a pause. A lost connection is tried again, a refusal is not.
 
     site: what people call it, for messages.
@@ -23,7 +23,7 @@ def ask(site: str, method: str, address: str, pause: float, error: type[Exceptio
     for attempt in range(1, TRIES + 1):
         time.sleep(pause)
         try:
-            reply = requests.request(method, address, data=data, timeout=TIMEOUT_SECONDS, allow_redirects=False)
+            reply = requests.request(method, address, data=data, headers=headers, timeout=TIMEOUT_SECONDS, allow_redirects=False)
             break
         except (requests.ConnectionError, requests.Timeout):
             if attempt == TRIES:

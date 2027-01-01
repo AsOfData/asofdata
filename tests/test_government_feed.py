@@ -28,7 +28,7 @@ RELEASE = """<title>x</title><script>prices 1</script><h1 id="Titleh2"> LPG SUPP
 def site(monkeypatch):
     fake = SimpleNamespace(asked=[], status=200, chosen=None, months={(2026, 1): [13], (2025, 12): [11, 12]}, release=RELEASE)
 
-    def request(method, url, data=None, timeout=None, allow_redirects=True):
+    def request(method, url, data=None, headers=None, timeout=None, allow_redirects=True):
         fake.asked.append((method, url, data))
         reply = requests.Response()
         reply.status_code = fake.status

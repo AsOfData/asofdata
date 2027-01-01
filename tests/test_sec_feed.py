@@ -585,6 +585,18 @@ def test_the_same_number_with_fewer_digits_is_not_a_change_by_the_company(sec, r
     assert Tables(tmp_path, FEEDS["sec"]).changes(FRIDAY)["total"] == 0
 
 
+def test_the_company_page_has_the_companys_own_figures(sec, run, tmp_path):
+    filing = "0000950170-25-000001"
+    year = {"filing": filing, "end": "2025-03-31", "start": "2024-04-01"}
+    serve(sec, "Wipro", [(filing, "20-F", "2025-05-22", "2025-05-22T14:00:00.000Z", "2025-03-31", "20-F")],
+          {"Revenue": {"INR": [fact(890884000000, **year)], "USD": [fact(10428000000, **year)]}})
+    run()
+    held_by = Tables(tmp_path, FEEDS["sec"]).companies(FRIDAY)
+    assert [(r["company"], r["measure"], r["value"], r["unit"], r["quarters_add_up"]) for r in held_by["results"]] == [
+        ("Wipro", "Revenue", 890884, "million rupees", None), ("Wipro", "Revenue", 10428, "million US dollars (the company's conversion)", None)]
+    assert (held_by["beside_official"], held_by["beside_fuel_use"]) == ([], [])
+
+
 # How much it asks
 
 
@@ -632,15 +644,3 @@ def test_the_next_morning_asks_for_the_list_again(morning, sec, tmp_path):
     sec.asked.clear()
     schedule.main(["run", "--run", "morning", "--data-dir", str(tmp_path)])
     assert sec.asked == [LIST_PAGE]
-
-
-def test_the_company_page_has_the_companys_own_figures(sec, run, tmp_path):
-    filing = "0000950170-25-000001"
-    year = {"filing": filing, "end": "2025-03-31", "start": "2024-04-01"}
-    serve(sec, "Wipro", [(filing, "20-F", "2025-05-22", "2025-05-22T14:00:00.000Z", "2025-03-31", "20-F")],
-          {"Revenue": {"INR": [fact(890884000000, **year)], "USD": [fact(10428000000, **year)]}})
-    run()
-    held_by = Tables(tmp_path, FEEDS["sec"]).companies(FRIDAY)
-    assert [(r["company"], r["measure"], r["value"], r["unit"], r["quarters_add_up"]) for r in held_by["results"]] == [
-        ("Wipro", "Revenue", 890884, "million rupees", None), ("Wipro", "Revenue", 10428, "million US dollars (the company's conversion)", None)]
-    assert (held_by["beside_official"], held_by["beside_fuel_use"]) == ([], [])

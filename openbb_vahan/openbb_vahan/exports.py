@@ -141,7 +141,7 @@ def _by_filing(root: Path, feed: Feed, records: list[Record]) -> Iterator[tuple[
                 **record, "year": number, "source_url": about["address"],
                 "recovered": {"uploaded_at": about["public_at"], "report": None, "older_date_in_file_name": None, "basis": REGISTER},
                 "filing": {"filing_number": number, "form": about["form"], "accounting_standard": about["standard"],
-                           "board_time": about["board_time"]},
+                           "board_time": about["board_time"], "board_day": about.get("board_day")},
             }, own))
     held: dict[tuple[str, str], list[Any]] = {}
     for part, own in sorted(parts, key=lambda p: (datetime.fromisoformat(p[0]["recovered"]["uploaded_at"]), p[0]["year"], p[0]["known_at"])):
@@ -418,8 +418,8 @@ _RESULT_HEAD = ["Company", "Measure", "Item", "Financial year", "Period type", "
 _BESIDE_HEAD = ["Company", "Measure", "Period type", "Period", "Financial year", "PPAC", "Company's own", "Difference", "Unit",
                 "Company's status", "First seen (IST)", "PPAC link", "Company link"]
 
-_FILING_MORE = ["Filing number", "Form", "Accounting standard", "Board approved (IST)"]
-_FILING_HEAD = ["Company", "Form", "About", "Reports on the period to", "Filed on", "Public since (IST)", "First seen (IST)",
+_FILING_MORE = ["Filing number", "Form", "Accounting standard", "Board approved (IST)", "Board approved on"]
+_FILING_HEAD = ["Company", "Form", "About", "Papers in it", "Reports on the period to", "Filed on", "Public since (IST)", "First seen (IST)",
                 "Filing number", "Source link"]
 _FUEL_HEAD = ["Company", "Item", "Period type", "Period", "Financial year", "Revenue", "Net profit", "Unit", "Status",
               "PPAC product", "Fuel use is for", "Fuel use", "Fuel use unit", "First seen (IST)", "Company link", "PPAC link"]
@@ -609,7 +609,7 @@ def _book(sheets: dict[str, tuple[list[str], Iterable[Row]]]) -> bytes:
 
 def _with_filing(row: Row, entry: Entry) -> Row:
     return {**row, "Filing number": entry["filing_number"], "Form": entry["form"], "Accounting standard": entry["accounting_standard"],
-            "Board approved (IST)": _maybe_time(entry["board_time"])}
+            "Board approved (IST)": _maybe_time(entry["board_time"]), "Board approved on": _day(entry["board_day"])}
 
 
 def _filing_rows(root: Path, feed: Feed, records: list[Record]) -> list[Row]:
@@ -617,11 +617,12 @@ def _filing_rows(root: Path, feed: Feed, records: list[Record]) -> list[Row]:
     found: dict[str, tuple[Filing, datetime]] = {}
     for record in _with_new_files(records):
         try:
-            for filing in feed.list_of(record["dimension"], (root / raw_name(record["sha256"])).read_bytes()) or []:  # type: ignore[misc]
+            for filing in feed.list_of(record["dimension"], (root / raw_name(record["sha256"])).read_bytes) or []:  # type: ignore[misc]
                 found[filing.number] = filing, found.get(filing.number, (filing, record["known_at"]))[1]
         except OSError as e:
             raise ArchiveError(f"the saved {record['dimension']} is missing on this PC") from e
-    return [{"Company": filing.company, "Form": filing.form, "About": filing.about, "Reports on the period to": filing.period,
+    papers = {number: "; ".join(subjects) for record in records for number, subjects in record.get("papers", {}).items()}
+    return [{"Company": filing.company, "Form": filing.form, "About": filing.about, "Papers in it": papers.get(filing.number), "Reports on the period to": filing.period,
              "Filed on": filing.filed, "Public since (IST)": _time(filing.public_at), "First seen (IST)": _time(seen),
              "Filing number": filing.number, "Source link": filing.address}
             for filing, seen in sorted(found.values(), key=lambda pair: (pair[0].public_at, pair[0].number), reverse=True)]

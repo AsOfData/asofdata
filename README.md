@@ -233,7 +233,7 @@ The `sec` feed (number 5) reads what companies file with the [US Securities and 
 
 | Companies | Forms | Ready-made figures |
 |---|---|---|
-| Infosys, Wipro, Dr. Reddy's | 6-K, 20-F | Yearly, IFRS |
+| Infosys, Wipro, Dr. Reddy's | 6-K, 20-F | Yearly, IFRS. Infosys also has quarterly results from Form 6-K |
 | HDFC Bank | 6-K, 20-F | Yearly, US rules |
 | Novelis, which belongs to Hindalco | 8-K, 10-Q, 10-K | Quarterly and yearly, US rules. Never shown as Hindalco's own |
 | Tata Motors and Vedanta, which left the US | 6-K, 20-F | Yearly, IFRS. Asked for once |
@@ -253,6 +253,9 @@ It stays in this PC's password store, and goes only to the SEC. Without it the f
 
 - **Every run** saves the list of filings. **Ready-made figures** are asked for after a new report and every Sunday, because they can come later than the filing.
 - **The newest yearly report (20-F)**, and any correction of it, is read from its own pages as well, because the ready-made figures can lack it for months. The filing's list of contents and three pages are asked for once: balance sheet, income statement and cash flow. Each page is chosen by its title, and a figure counts only if its row has the SEC's exact name for it. A page with another title, period, currency or layout stops that table and says why.
+- **Form 6-K, for Infosys so far:** each filing of the last year is saved once, as one file with all its papers: press release, fact sheet, call transcript and accounts. The **Filings** sheet names them. Of the older ones, those of each results day since July 2018 are saved too (36 MB), so that every quarter has the day the public first knew it. `--history` adds the rest, which are over 2 GB. From those about results we read revenue, net profit and basic earnings per share, kept apart as group (Ind AS, crore rupees), company only (Ind AS) and group (IFRS, dollars). Infosys prints no company-only earnings per share there. Nine-month figures are left out. A table counts only if the words above it give the company, the standard and the unit.
+- **The day the board approved results** is saved if the paper prints it. None prints the time as text, so that stays blank.
+- **To add a company's 6-K results,** describe its tables in `RESULTS` in `sec_results.py`.
 - **Saved figures:** revenue, net profit (owners' share), basic earnings per share, total assets, equity, cash flow from operations, and deposits for HDFC Bank. They stay in the filing's currency. The SEC gives whole dollars and rupees, saved as millions with every digit. Where an Indian company also prints dollars, the unit says it is the company's own conversion.
 - **`known_at` is when the public could first read the filing**, in India's time. `first_seen_at` is when we did. If the SEC gives only a date, the end of that day in New York counts. If a filing came too late in the day, 6 am in New York on its filing date does.
 - **Every filing's version stays**, with its filing number, form and accounting standard. A share split, for example, changes earlier earnings per share.

@@ -220,7 +220,10 @@ def _capture(root: Path, feed: Feed, dimension: str, year: int, attempt: int,
         if reading.filings:
             said["filings"] = {filing.number: {
                 "form": filing.form, "public_at": filing.public_at.isoformat(), "address": filing.address, "standard": filing.standard,
-                "board_time": filing.board_time.isoformat() if filing.board_time else None} for filing in reading.filings}
+                "board_time": filing.board_time.isoformat() if filing.board_time else None,
+                "board_day": filing.board_day.isoformat() if filing.board_day else None} for filing in reading.filings}
+        if reading.papers:
+            said["papers"] = reading.papers
         if reading.again:
             said["read_again"] = True
     except Exception as e:  # one table's surprise must not cost us the others

@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from functools import cache
+from functools import cache, lru_cache
 from typing import Any, NamedTuple
 
 import keyring
@@ -23,6 +23,20 @@ from keyring.errors import KeyringError
 from openbb_vahan.client import IST
 from openbb_vahan.feed import Count, Feed, Filing, Item, Keep, Reading, Table, load_page, period_end
 from openbb_vahan.polite import ask
+from openbb_vahan.sec_results import (
+    ABOUT_RESULTS,
+    IFRS,
+    IN,
+    IND_AS,
+    MONTHS,
+    OF,
+    READ_SINCE,
+    RESULTS,
+    SecError,
+    number,
+    papers,
+    read_results,
+)
 
 LIST_PAGE = "https://data.sec.gov/submissions/CIK{:010}.json"
 OLDER_PAGE = "https://data.sec.gov/submissions/{}"
@@ -33,7 +47,12 @@ KEYRING = ("asofdata-collector", "sec-contact")  # service and name
 PAUSE_SECONDS = 0.5  # before every question. The SEC allows ten a second
 LIST, OLDER, CLOSED, FIGURES = " list of filings", " older filings", " filings until it left the US", " ready-made figures"
 CONTENTS = " yearly report contents"  # the list of the pages that the SEC makes of a filing
-IN = " in "  # between a figure's name and its filing, because one look brings the figures of every filing
+PAPERS = " 6-K papers"  # one filing as one file, with all its papers
+QUARTERLY = {" 6-K results, Ind AS": IND_AS, " 6-K results, IFRS": IFRS}  # how the table's name ends -> the accounting standard
+FORM_6K = "6-K"
+# A normal run takes the 6-K filings of a year, and the older ones of each results day. The rest come with --history: all
+# of one company are over 2 GB.
+A_YEAR, A_QUARTER = timedelta(days=365), timedelta(days=91)
 MILLIONS = 6  # filings print money in millions
 UNITS = {  # the SEC's name -> ours, the currency, and how many digits to move
     "USD": ("million US dollars", "USD", MILLIONS), "USD/shares": ("US dollars a share", "USD", 0),
@@ -60,11 +79,6 @@ STATEMENTS = {  # how the table's name ends -> what it is
     " yearly report cash flow": Statement(("statement of cash flows",), ("operating_cash_flow",)),
 }
 SCALES = {"Thousands": 3, "Millions": 6, "Billions": 9}
-MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-
-
-class SecError(RuntimeError):
-    """The SEC's site did not serve what we expected, or it cannot be asked."""
 
 
 class Company(NamedTuple):
@@ -245,7 +259,7 @@ def listed() -> dict[str, Listed]:
 
 def new_run() -> None:
     """Forget what the SEC answered."""
-    for held in (_look, _older, ready_made, _contents):
+    for held in (_look, _older, ready_made, _contents, _whole):
         held.cache_clear()
 
 
@@ -263,6 +277,7 @@ def _plan(now: datetime, found: dict[str, Listed]) -> list[Table]:
             look = max([sunday, *(filing.filed for filing in held.filings if _kind(filing.form) in REPORTS and filing.filed <= today)])
             tables.append((name + FIGURES, int(f"{look:%Y%m%d}")))
             tables += [(name + kind, day) for day in _yearly(held) for kind in (CONTENTS, *STATEMENTS)]
+            tables += _with_papers(name, [filing for filing in held.filings if filing.filed >= today - A_YEAR or _is_results_day(filing, held.filings)])
     gone = {name: int(f"{company.left:%Y%m%d}") for name, company in COMPANIES.items() if company.left}
     return tables + [(name + kind, day) for name, day in gone.items() for kind in (CLOSED, FIGURES)]
 
@@ -273,6 +288,30 @@ def _yearly(held: Listed) -> dict[int, Filing]:
     newest = next((filing.filed for filing in reports if filing.form == YEARLY), date.max)
     return {int(f"{filing.filed:%Y%m%d}"): filing for filing in reversed(reports)
             if filing.filed >= newest and filing.number in held.with_pages}
+
+
+def _filing_number(filing: Filing) -> int:
+    """A filing's number as a table's. There can be more than one filing on a day."""
+    return int(filing.number.replace("-", ""))
+
+
+def _has_results(filing: Filing) -> bool:
+    """Whether we can read results from it."""
+    return _kind(filing.form) == FORM_6K and ABOUT_RESULTS in filing.about.upper() and filing.filed >= READ_SINCE
+
+
+def _is_results_day(filing: Filing, filings: list[Filing]) -> bool:
+    """Whether it is the first about a quarter's results. The public knew them from then. The full set comes days later."""
+    return _has_results(filing) and not any(
+        other.public_at < filing.public_at and filing.filed - other.filed < A_QUARTER / 2 for other in filings if _has_results(other))
+
+
+def _with_papers(name: str, filings: list[Filing]) -> Iterator[Table]:
+    """The 6-K filings among these, and the results in those that are about them."""
+    for filing in filings:
+        if name in RESULTS and _kind(filing.form) == FORM_6K:
+            kinds = (PAPERS, *(QUARTERLY if _has_results(filing) else ()))
+            yield from ((name + kind, _filing_number(filing)) for kind in kinds)
 
 
 def _list_today(name: str, now: datetime) -> Table:
@@ -296,9 +335,10 @@ def _tables_from(now: datetime, saved: Callable[[Table], bytes | None]) -> list[
 
 
 def _history(now: datetime) -> list[Table]:
-    """The older files of filings too."""
+    """The older files of filings, and the older 6-K filings, too."""
     tables = _tables(now)
-    return tables + [(name + OLDER, number) for name in COMPANIES for number in range(1, len(_look(name).older) + 1)]
+    tables += [(name + OLDER, place) for name in COMPANIES for place in range(1, len(_look(name).older) + 1)]
+    return list(dict.fromkeys([*tables, *(table for name in COMPANIES for table in _with_papers(name, _look(name).filings))]))
 
 
 # The figures
@@ -495,18 +535,6 @@ def _columns(rows: list[Tag], statement: Statement, year_ends: int) -> list[Colu
     return columns
 
 
-def _number(words: str, symbol: str) -> Decimal | None:
-    """A number as printed, or None if the cell is empty. Brackets mean it is below zero."""
-    if not words:
-        return None
-    said = re.fullmatch(r"([^\w\s(.,-]+ ?)?(\()?(\d{1,3}(?:,\d{3})*|\d+)(\.\d+)?(\))?", words)
-    if not said or bool(said[2]) != bool(said[5]):
-        raise SecError(f"a cell is not a number: {words}")
-    if said[1] and said[1].strip() != symbol:
-        raise SecError(f"a cell has another currency than its column: {words}")
-    return Decimal(said[3].replace(",", "") + (said[4] or "")) * (-1 if said[2] else 1)
-
-
 def read_statement(name: str, kind: str, content: bytes, filing: Filing) -> Reading:
     """The figures on one page of a yearly report. A row counts only if it has the SEC's exact name for the figure."""
     company, statement = COMPANIES[name], STATEMENTS[kind]
@@ -535,7 +563,7 @@ def read_statement(name: str, kind: str, content: bytes, filing: Filing) -> Read
         if len(cells) != len(columns):
             raise SecError(f"{concept} has {len(cells)} cells under {len(columns)} columns")
         for cell, column in zip(cells, columns, strict=True):
-            value = _number(_words(cell), column.symbol)
+            value = number(_words(cell), column.symbol)
             if value is None:
                 continue
             words, currency, move = UNITS[column.currency + "/shares" * each]
@@ -570,16 +598,35 @@ def _fetch_yearly(name: str, kind: str, number: int, keep: Keep) -> Reading:
     return replace(read_statement(name, kind, content, filing), address=folder + file)
 
 
+# The papers of a 6-K
+
+@lru_cache(maxsize=2)  # they are large, and the tables of one filing come after each other
+def _whole(address: str) -> bytes:
+    return _ask(address)
+
+
+def _fetch_papers(name: str, kind: str, wanted: int, keep: Keep) -> Reading:
+    filing = next(filing for filing in _look(name).filings if _filing_number(filing) == wanted)
+    address = FOLDER.format(COMPANIES[name].cik, filing.number.replace("-", "")) + f"{filing.number}.txt"
+    content = _whole(address)
+    keep(content)
+    if kind == PAPERS:
+        return Reading([], address=address, papers={filing.number: [paper.subject or paper.file for paper in papers(content)]})
+    return replace(read_results(name, QUARTERLY[kind], content, filing), address=address)
+
+
 def _company_of(table: str) -> tuple[str, str]:
     """A table's company, and which kind it is."""
     return next((name, table.removeprefix(name)) for name in COMPANIES if table.startswith(name + " ")
-                and table.removeprefix(name) in (LIST, OLDER, CLOSED, FIGURES, CONTENTS, *STATEMENTS))
+                and table.removeprefix(name) in (LIST, OLDER, CLOSED, FIGURES, CONTENTS, PAPERS, *STATEMENTS, *QUARTERLY))
 
 
 def _fetch(table: str, number: int, keep: Keep) -> Reading:
     name, kind = _company_of(table)
     if kind == CONTENTS or kind in STATEMENTS:
         return _fetch_yearly(name, kind, number, keep)
+    if kind == PAPERS or kind in QUARTERLY:
+        return _fetch_papers(name, kind, number, keep)
     found = _look(name)
     if kind == FIGURES:
         content = ready_made(name)
@@ -602,16 +649,19 @@ def _fetch(table: str, number: int, keep: Keep) -> Reading:
 
 
 def _describe(table: str, entity: str) -> Item:
-    name, _ = _company_of(table)
+    name, kind = _company_of(table)
+    if kind in QUARTERLY:
+        item, whose = entity.split(IN)[0].split(OF)
+        return Item(item, whose, name)
     company = COMPANIES[name]
     concept = entity.split(IN)[0]
     item = next(item for item, known in company.items.items() if known == concept)
     return Item(item, f"{company.label}, {company.standard}", name)
 
 
-def _list_of(table: str, content: bytes) -> list[Filing] | None:
+def _list_of(table: str, read: Callable[[], bytes]) -> list[Filing] | None:
     name, kind = _company_of(table)
-    return read_list(name, content).filings if kind in (LIST, OLDER, CLOSED) else None
+    return read_list(name, read()).filings if kind in (LIST, OLDER, CLOSED) else None
 
 
 SEC = Feed(
@@ -619,6 +669,6 @@ SEC = Feed(
     metric="figures as filed", unit="see each row", main="Infosys", tables=_tables, fetch=_fetch, links=dict,
     page=load_page("sec"), additive=False, frequency="A", decimals=True, own_years=True, time_limit=20 * 60, attempts=2, once=True, looks=LIST,
     # Cognizant, for one, went from thousands to whole millions. That does not change a number.
-    printed_to={"million US dollars": Decimal(1), "million rupees": Decimal(1)},
+    printed_to={"million US dollars": Decimal(1), "million rupees": Decimal(1), "crore rupees": Decimal(1)},
     tables_from=_tables_from, history=_history, run="morning", describe=_describe, filing_of=lambda entity: entity.split(IN)[1], list_of=_list_of,
 )

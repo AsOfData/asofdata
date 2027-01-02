@@ -855,6 +855,10 @@ test('a company page opens on what the feed shows first, with its measures in th
   assert.deepEqual(opened({}, 'ACN'), ['Accenture', ['Earnings'], 'Earnings'])
   assert.deepEqual(opened({ company: 'Accenture', measure: 'Revenue' }), ['Accenture', ['Earnings'], 'Earnings'])
   assert.equal(figures.companyOf(rows, {}, '', { tables: {}, companies: {} }).company, 'Accenture')
+  const both = [{ ...rows[2], item: 'Infosys, company only' }, ...rows]
+  const whose = (picks) => figures.companyOf(both, picks, '', sec).item
+  assert.deepEqual([whose({}), whose({ filed: 'Infosys, company only' }), whose({ filed: 'Someone else' })], ['Infosys, IFRS', 'Infosys, company only', 'Infosys, IFRS'])
+  assert.equal(figures.companyOf(both, {}, '', { tables: {}, companies: {} }).item, 'Accenture, IFRS')
 })
 
 test('an axis reaches below zero when there is a loss', () => {

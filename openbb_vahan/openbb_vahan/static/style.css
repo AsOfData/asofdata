@@ -200,3 +200,4 @@ tr.group td { color: var(--muted); font-size: 11.5px; background: var(--raised);
 .many .growth button { grid-template-columns: minmax(110px, 180px) minmax(0, 1fr) 70px; }
 .many .heatmap th:first-child, .many .heatmap td:first-child { width: 168px; } .many .heatmap td:first-child .linkish { text-align: left; }
 .many .stands button { grid-template-columns: 14px 150px minmax(0, 1fr); }
+.many .heatmap th { white-space: normal; vertical-align: bottom; line-height: 1.2; } /* Jul–Sep over 26 */

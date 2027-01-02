@@ -40,9 +40,9 @@ FILED = [  # number, form, filing date, accepted, period, words
 ]
 
 
-def listing(filed=FILED, cik="0001067491", older=()):
-    columns = zip(*filed, strict=True)
-    names = ("accessionNumber", "form", "filingDate", "acceptanceDateTime", "reportDate", "primaryDocDescription")
+def listing(filed=FILED, cik="0001067491", older=(), with_pages=()):
+    columns = zip(*(row + (int(row[0] in with_pages),) for row in filed), strict=True)
+    names = ("accessionNumber", "form", "filingDate", "acceptanceDateTime", "reportDate", "primaryDocDescription", "isXBRL")
     return {"cik": cik, "name": "Infosys Ltd", "filings": {"recent": dict(zip(names, map(list, columns), strict=True)), "files": [{"name": name} for name in older]}}
 
 
@@ -79,7 +79,9 @@ def sec(monkeypatch):
         fake.asked.append(url)
         fake.sent.append(headers)
         reply = requests.Response()
-        reply.status_code, reply._content = fake.status if url in fake.answers else 404, json.dumps(fake.answers.get(url)).encode()
+        answer = fake.answers.get(url)
+        reply.status_code = fake.status if url in fake.answers else 404
+        reply._content = answer if isinstance(answer, bytes) else json.dumps(answer).encode()
         return reply
 
     monkeypatch.setattr(keyring, "get_password", lambda service, name: fake.contact if (service, name) == ("asofdata-collector", "sec-contact") else None)
@@ -644,3 +646,235 @@ def test_the_next_morning_asks_for_the_list_again(morning, sec, tmp_path):
     sec.asked.clear()
     schedule.main(["run", "--run", "morning", "--data-dir", str(tmp_path)])
     assert sec.asked == [LIST_PAGE]
+
+
+# The newest yearly report's own pages. They have the year before the ready-made figures do
+
+FILED_2026 = ("0001193125-26-253514", "20-F", "2026-06-02", "2026-06-02T20:12:36.000Z", "2026-03-31", "20-F")
+FOLDER = "https://www.sec.gov/Archives/edgar/data/1123799/000119312526253514/"
+CONTENTS, BALANCE, INCOME, CASH = (f"Wipro yearly report {part}" for part in ("contents", "balance sheet", "income statement", "cash flow"))
+TITLES = ["Cover Page", "Consolidated Statements of Financial Position", "Consolidated Statements of Income",
+          "Consolidated Statements of Comprehensive Income", "Consolidated Statements of Changes in Equity (Parenthetical)",
+          "Consolidated Statements of Cash Flows", "Cash and cash equivalents"]
+BOTH = "\u20a8 in Millions, $ in Millions"
+LEVELS = ["Mar. 31, 2026 INR (\u20a8)", "Mar. 31, 2026 USD ($)", "Mar. 31, 2025 INR (\u20a8)"]
+YEARS = ["Mar. 31, 2026 INR (\u20a8) \u20a8 / shares shares", "Mar. 31, 2026 USD ($) $ / shares shares", "Mar. 31, 2025 INR (\u20a8) \u20a8 / shares shares"]
+OWNERS, EARNINGS, FROM_WORK = ("ifrs-full_" + name for name in (
+    "ProfitLossAttributableToOwnersOfParent", "BasicEarningsLossPerShare", "CashFlowsFromUsedInOperatingActivities"))
+
+
+def contents(titles):
+    papers = "".join(f"<Report instance='a.htm'><HtmlFileName>R{n}.htm</HtmlFileName><ShortName>{title}</ShortName></Report>"
+                     for n, title in enumerate(titles, 1))
+    return f"<?xml version='1.0' encoding='utf-8'?><FilingSummary><MyReports>{papers}<Report><ShortName>All Reports</ShortName></Report></MyReports></FilingSummary>".encode()
+
+
+def paper(title, heads, rows, over="12 Months Ended"):
+    """A page as the SEC makes it: cells for footnotes, and a hidden table of explanations after it."""
+    top = f'<th class="tl"><div><strong>{title}</strong></div></th>'
+    columns = "".join(f'<th class="th"><div>{head}</div></th>' for head in heads)
+    head = f'<tr>{top}<th class="th" colspan="9">{over}</th></tr><tr>{columns}</tr>' if over else f"<tr>{top}{columns}</tr>"
+    body = "".join(f"""<tr class="re"><td class="pl"><a onclick="Show.showAR( this, 'defref_{name}', window );">{label}</a></td>"""
+                   + "".join(f'<td class="{"nump" if value else "text"}">{value or "&#160;"}<span></span></td><td class="fn">[1]</td>' for value in values)
+                   + "</tr>" for name, label, values in rows)
+    return (f'<DOCUMENT><html><body><table class="report">{head}{body}</table><div style="display: none;"><table class="authRefData">'
+            "<tr><td>defref_ifrs-full_Revenue 1</td></tr></table></div></body></html>").encode()
+
+
+def income(rows=None, **kw):
+    return paper(f"Consolidated Statements of Income<br> {BOTH}", kw.pop("heads", YEARS), rows or [
+        ("ifrs-full_IncomeStatementAbstract", "Profit or loss [abstract]", ["", "", ""]),
+        ("ifrs-full_Revenue", "Revenues", ["\u20a8 926,240", "$ 9,871", "\u20a8 890,884"]),
+        (OWNERS, "Equity holders", ["131,974", "1,407", "131,354"]),
+        (EARNINGS, "Basic | (per share)", ["\u20a8 12.6", "$ 0.13", "\u20a8 12.56"])], **kw)
+
+
+@pytest.fixture
+def wipro(sec):
+    """Wipro's report for the year to March 2026, which has no ready-made figures. The numbers are its own."""
+    serve(sec, "Wipro", [FILED_2026], {"Revenue": {"INR": []}})
+    sec.answers["https://data.sec.gov/submissions/CIK0001123799.json"] = listing([FILED_2026], "1123799", with_pages=[FILED_2026[0]])
+    sec.answers |= {
+        FOLDER + "FilingSummary.xml": contents(TITLES),
+        FOLDER + "R2.htm": paper(f"Consolidated Statements of Financial Position<br> {BOTH}", LEVELS, [
+            ("ifrs-full_Assets", "TOTAL ASSETS", ["1,419,262", "15,127", "1,286,520"]),
+            ("ifrs-full_Equity", "TOTAL EQUITY", ["887,877", "9,464", "830,447"])], over=""),
+        FOLDER + "R3.htm": income(),
+        FOLDER + "R6.htm": paper(f"Consolidated Statements of Cash Flows<br> {BOTH}", [LEVELS[1], LEVELS[0], LEVELS[2]], [
+            (FROM_WORK, "Net cash", ["(1,591)", "(149,316)", "169,426"])])}
+    return sec
+
+
+def read_paper(table, number=20260602):
+    kept = []
+    FEEDS["sec"].tables(FRIDAY)
+    return FEEDS["sec"].fetch(table, number, kept.append), kept
+
+
+def test_the_newest_yearly_report_is_read_from_its_own_pages(wipro):
+    assert FEEDS["sec"].tables(FRIDAY) == [("Wipro list of filings", 20270101), ("Wipro ready-made figures", 20261227),
+                                          *((table, 20260602) for table in (CONTENTS, BALANCE, INCOME, CASH))]
+
+
+def test_the_figures_of_the_pages_are_shown_like_the_ready_made_ones(wipro, run, tmp_path):
+    run()
+    item, rupees, dollars = "Wipro, group, IFRS", "million rupees", "million US dollars (the company's conversion)"
+    year, before = ("financial year", "2025-26"), ("financial year", "2024-25")
+    assert shown(tmp_path, "revenue") == {(item, rupees, *year): 926240, (item, dollars, *year): 9871, (item, rupees, *before): 890884}
+    assert shown(tmp_path, "net_profit")[item, rupees, *year] == 131974
+    assert shown(tmp_path, "earnings_per_share") == {
+        (item, "rupees a share", *year): 12.6, (item, "US dollars a share (the company's conversion)", *year): 0.13, (item, "rupees a share", *before): 12.56}
+    assert shown(tmp_path, "total_assets") == {(item, rupees, *year): 1419262, (item, dollars, *year): 15127, (item, rupees, *before): 1286520}
+    assert shown(tmp_path, "operating_cash_flow") == {(item, rupees, *year): -149316, (item, dollars, *year): -1591, (item, rupees, *before): 169426}
+    entry = held(tmp_path, "revenue")[-1]
+    assert (entry["filing_number"], entry["form"], entry["accounting_standard"], entry["known_at"]) == (
+        FILED_2026[0], "20-F", "IFRS", "2026-06-03T01:42:36+05:30")
+
+
+def test_each_page_is_kept_and_asked_for_once(wipro, tmp_path, monkeypatch):
+    monkeypatch.setattr(notify, "send", lambda message: None)
+    for _ in range(2):
+        wipro.new_run()
+        assert main(["--data-dir", str(tmp_path), "--feed", "sec"]) == 0
+    assert [wipro.asked.count(FOLDER + page) for page in ("FilingSummary.xml", "R2.htm", "R3.htm", "R6.htm")] == [1, 1, 1, 1]
+    for table, page in ((CONTENTS, "FilingSummary.xml"), (BALANCE, "R2.htm"), (INCOME, "R3.htm"), (CASH, "R6.htm")):
+        assert read_paper(table)[1] == [wipro.answers[FOLDER + page]]
+
+
+def test_the_same_figures_ready_made_later_add_nothing_twice(wipro, run, tmp_path):
+    run()
+    before = held(tmp_path, "revenue")
+    wipro.answers["https://data.sec.gov/api/xbrl/companyfacts/CIK0001123799.json"]["facts"]["ifrs-full"] = {
+        "Revenue": {"units": {"INR": [fact(926240000000, "2026-03-31", FILED_2026[0], "2025-04-01")]}}}
+    assert run(datetime(2027, 1, 3, 6, tzinfo=IST)).new == 0
+    assert held(tmp_path, "revenue") == before
+
+
+def test_only_the_newest_report_and_its_corrections_are_read_and_only_if_they_have_pages(wipro):
+    older, no_pages, fixed = ("0000950170-25-076303", "20-F", "2025-05-22"), ("0000000000-26-000002", "20-F/A", "2026-07-01"), ("0000000000-26-000003", "20-F/A", "2026-08-01")
+    filed = [(*row, f"{row[2]}T14:00:00.000Z", "2026-03-31", "20-F") for row in (fixed, no_pages)] + [FILED_2026] + [
+        (*older, "2025-05-22T14:00:00.000Z", "2025-03-31", "20-F")]
+    wipro.answers["https://data.sec.gov/submissions/CIK0001123799.json"] = listing(
+        filed, "1123799", with_pages=[fixed[0], FILED_2026[0], older[0]])
+    assert sorted({number for table, number in FEEDS["sec"].tables(FRIDAY) if "yearly report" in table}) == [20260602, 20260801]
+
+
+def test_a_correction_without_statements_is_reported_not_failed(wipro):
+    fixed = ("0001193125-26-253514", "20-F/A", *FILED_2026[2:])
+    wipro.answers["https://data.sec.gov/submissions/CIK0001123799.json"] = listing(
+        [fixed, ("0000000000-26-000001", *FILED_2026[1:])], "1123799", with_pages=[fixed[0]])
+    wipro.answers[FOLDER + "FilingSummary.xml"] = contents(["Cover Page"])
+    found, kept = read_paper(INCOME)
+    assert (found.counts, found.needs_review) == ([], ["the 20-F/A filed on 2026-06-02 has no page with this statement"])
+    assert kept == [wipro.answers[FOLDER + "FilingSummary.xml"]]
+
+
+@pytest.mark.parametrize("titles", [
+    ["Cover Page"], ["Statements of Income"], ["Consolidated Statements of Income (Parenthetical)"], ["Consolidated Statements of Income"] * 2])
+def test_a_statement_that_cannot_be_told_by_its_title_stops_only_its_table(wipro, titles):
+    wipro.answers[FOLDER + "FilingSummary.xml"] = contents([*titles, "Consolidated Balance Sheets"])
+    wipro.answers[FOLDER + f"R{len(titles) + 1}.htm"] = wipro.answers[FOLDER + "R2.htm"]
+    with pytest.raises(SecError, match="title"):
+        read_paper(INCOME)
+    assert read_paper(BALANCE)[0].counts
+
+
+def test_profit_comes_from_comprehensive_income_if_there_is_no_income_statement(wipro):
+    wipro.answers[FOLDER + "FilingSummary.xml"] = contents(["CONSOLIDATED STATEMENTS OF COMPREHENSIVE INCOME"])
+    wipro.answers[FOLDER + "R1.htm"] = income()
+    assert len(read_paper(INCOME)[0].counts) == 9
+
+
+def test_one_currency_for_the_whole_page_is_in_its_title(sec):
+    heads = ["Mar. 31, 2026", "Mar. 31, 2025"]
+    serve(sec, "Infosys", [next(row for row in FILED if row[0] == Y2026)], {"Revenue": {"USD": []}})
+    sec.answers[LIST_PAGE] = listing(with_pages=[Y2026])
+    folder = "https://www.sec.gov/Archives/edgar/data/1067491/000119312526270520/"
+    sec.answers |= {folder + "FilingSummary.xml": contents(["Consolidated Statements of Comprehensive Income"]), folder + "R1.htm": paper(
+        "Consolidated Statements of Comprehensive Income - USD ($)<br> $ in Millions", heads, [
+            ("ifrs-full_RevenueFromContractsWithCustomers", "Revenues", ["$ 20,158", "$ 19,277"]),
+            (OWNERS, "Owners", ["3,313", "3,158"]), (EARNINGS, "Basic (in $ per share)", ["$ 0.81", "$ 0.76"])])}
+    found, _ = read_paper("Infosys yearly report income statement", 20260615)
+    assert [(c.value, c.unit, c.period_start) for c in found.counts][::2] == [
+        (Decimal(20158), "million US dollars", date(2025, 4, 1)), (Decimal(3313), "million US dollars", date(2025, 4, 1)),
+        (Decimal("0.81"), "US dollars a share", date(2025, 4, 1))]
+
+
+@pytest.mark.parametrize(("words", "value"), [(BOTH, "926240"), (BOTH.replace("Millions", "Thousands"), "926.240"), ("", "0.926240")])
+def test_the_scale_is_the_one_the_page_gives(wipro, words, value):
+    wipro.answers[FOLDER + "R3.htm"] = income().replace(BOTH.encode(), words.encode())
+    found, _ = read_paper(INCOME)
+    assert found.counts[0].value == Decimal(value)
+    assert found.counts[-1].value == Decimal("12.56")  # a figure for one share has no scale
+
+
+def test_a_figure_the_page_does_not_have_stays_blank_and_is_reported(wipro):
+    wipro.answers[FOLDER + "R3.htm"] = income([("ifrs-full_Revenue", "Revenues", ["926,240", "", "890,884"]),
+                                              ("ifrs-full_ProfitLoss", "Profit for the year", ["1", "2", "3"])])
+    found, _ = read_paper(INCOME)
+    assert [count.value for count in found.counts] == [926240, 890884]
+    assert found.needs_review == ["net_profit: no ProfitLossAttributableToOwnersOfParent in the 20-F of 2026-06-02",
+                                  "earnings_per_share: no BasicEarningsLossPerShare in the 20-F of 2026-06-02"]
+
+
+def test_rows_about_a_part_of_the_company_are_left_out(wipro):
+    rows = [("ifrs-full_Revenue", "Revenues", ["926,240", "9,871", "890,884"]),
+            ("ifrs-full_SegmentsAxis=wit_ProductsMember", "Products [member]", ["", "", ""]),
+            ("ifrs-full_Revenue", "Revenues", ["5", "6", "7"])]
+    wipro.answers[FOLDER + "R3.htm"] = income(rows)
+    assert [count.value for count in read_paper(INCOME)[0].counts] == [926240, 9871, 890884]
+
+
+ROW = ("ifrs-full_Revenue", "Revenues", ["926,240", "9,871", "890,884"])
+
+
+@pytest.mark.parametrize(("page", "why"), [
+    (income(over="3 Months Ended"), "12 months"),
+    (income(over=""), "12 months"),
+    (income(heads=[h.replace("2026", "2024") for h in YEARS]), "2026-03-31"),
+    (income(heads=[h.replace("INR", "EUR") for h in YEARS]), "EUR"),
+    (income(heads=[YEARS[0] + " Products [Member]", *YEARS[1:]]), "column"),
+    (income(heads=YEARS[:2]), "columns"),
+    (income([ROW, (ROW[0], ROW[1], ["1", "2", "3"])]), "two values"),
+    (income([(ROW[0], ROW[1], ["$ 926,240", "9,871", "890,884"])]), "currency"),
+    (income([(ROW[0], ROW[1], ["about 5", "9,871", "890,884"])]), "not a number"),
+    (income([(EARNINGS, "Basic", ["12.6", "0.13", "12.56"])]), "per share"),
+    (b"<html><body>Sorry</body></html>", "no table"),
+])
+def test_a_page_with_another_layout_is_kept_but_not_used(wipro, page, why):
+    wipro.answers[FOLDER + "R3.htm"] = page
+    FEEDS["sec"].tables(FRIDAY)
+    kept = []
+    with pytest.raises(SecError, match=why):
+        FEEDS["sec"].fetch(INCOME, 20260602, kept.append)
+    assert kept == [page]
+
+
+def test_a_contents_list_without_any_statement_is_kept_and_refused(wipro):
+    wipro.answers[FOLDER + "FilingSummary.xml"] = b"<FilingSummary></FilingSummary>"
+    kept = []
+    FEEDS["sec"].tables(FRIDAY)
+    with pytest.raises(SecError, match="contents"):
+        FEEDS["sec"].fetch(CONTENTS, 20260602, kept.append)
+    assert len(kept) == 1
+
+
+def test_a_page_outside_the_filing_is_never_asked_for(wipro):
+    wipro.answers[FOLDER + "FilingSummary.xml"] = contents(TITLES).replace(b"R3.htm", b"../../R3.htm")
+    with pytest.raises(SecError, match="title"):
+        read_paper(INCOME)
+    assert not any(".." in address for address in wipro.asked)
+
+
+def test_it_says_where_the_figures_of_such_a_report_come_from(wipro):
+    before = ("0000950170-25-076303", "20-F", "2025-05-22", "2025-05-22T14:00:00.000Z", "2025-03-31", "20-F")
+    wipro.answers["https://data.sec.gov/submissions/CIK0001123799.json"] = listing([FILED_2026, before], "1123799", with_pages=[FILED_2026[0]])
+    wipro.answers["https://data.sec.gov/api/xbrl/companyfacts/CIK0001123799.json"]["facts"]["ifrs-full"] = {
+        "Revenue": {"units": {"INR": [fact(890884000000, "2025-03-31", before[0], "2024-04-01")]}}}
+    [note] = [n for n in read_paper("Wipro ready-made figures", 20261227)[0].needs_review if "20-F filed" in n]
+    assert note == "the 20-F filed on 2026-06-02 has no ready-made figures, so they are read from its own pages"
+
+
+def test_later_looks_of_the_morning_ask_nothing_for_these_pages(wipro, morning):
+    assert len(morning(6)) == 6
+    assert [morning(7), morning(8)] == [[], []]

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from functools import cache
@@ -16,6 +17,7 @@ from typing import Any, NamedTuple
 
 import keyring
 import requests
+from bs4 import BeautifulSoup, Tag
 from keyring.errors import KeyringError
 
 from openbb_vahan.client import IST
@@ -25,10 +27,12 @@ from openbb_vahan.polite import ask
 LIST_PAGE = "https://data.sec.gov/submissions/CIK{:010}.json"
 OLDER_PAGE = "https://data.sec.gov/submissions/{}"
 FIGURES_PAGE = "https://data.sec.gov/api/xbrl/companyfacts/CIK{:010}.json"
-FILING_PAGE = "https://www.sec.gov/Archives/edgar/data/{}/{}/{}-index.htm"
+FOLDER = "https://www.sec.gov/Archives/edgar/data/{}/{}/"
+FILING_PAGE = FOLDER + "{}-index.htm"
 KEYRING = ("asofdata-collector", "sec-contact")  # service and name
 PAUSE_SECONDS = 0.5  # before every question. The SEC allows ten a second
 LIST, OLDER, CLOSED, FIGURES = " list of filings", " older filings", " filings until it left the US", " ready-made figures"
+CONTENTS = " yearly report contents"  # the list of the pages that the SEC makes of a filing
 IN = " in "  # between a figure's name and its filing, because one look brings the figures of every filing
 MILLIONS = 6  # filings print money in millions
 UNITS = {  # the SEC's name -> ours, the currency, and how many digits to move
@@ -38,6 +42,25 @@ CONVERTED = " (the company's conversion)"  # Indian companies also print the new
 FREQUENCIES = ("A", "H", "Q")  # the periods we keep
 INDIAN, AMERICAN = ("6-K", "20-F"), ("8-K", "10-Q", "10-K")  # we list these. Forms about named people, and letters, stay out
 REPORTS = ("20-F", "10-Q", "10-K")  # the ones the SEC makes figures from
+YEARLY = "20-F"  # the SEC's ready-made figures can lack the newest of these, so we read its own pages
+
+
+class Statement(NamedTuple):
+    """One statement of a yearly report."""
+
+    titles: tuple[str, ...]  # what its page can be called after "consolidated", best first
+    items: tuple[str, ...]  # our tables that are on it
+    level: bool = False  # whether it is about one day, and not about a year
+
+
+STATEMENTS = {  # how the table's name ends -> what it is
+    " yearly report balance sheet": Statement(("balance sheet", "statement of financial position"), ("total_assets", "equity", "deposits"), level=True),
+    " yearly report income statement": Statement(("income statement", "statement of income", "statement of comprehensive income"),
+                                                ("revenue", "net_profit", "earnings_per_share")),
+    " yearly report cash flow": Statement(("statement of cash flows",), ("operating_cash_flow",)),
+}
+SCALES = {"Thousands": 3, "Millions": 6, "Billions": 9}
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
 class SecError(RuntimeError):
@@ -105,6 +128,7 @@ class Listed(NamedTuple):
     filings: list[Filing]
     older: tuple[str, ...] = ()  # the files that hold those before these
     error: Exception | None = None  # why it could not be used
+    with_pages: frozenset[str] = frozenset()  # the numbers of the filings that the SEC makes pages of
 
 
 def _contact() -> str:
@@ -190,7 +214,9 @@ def read_list(name: str, content: bytes) -> Listed:
             return Listed(content, _filings(name, page))
         if int(page["cik"]) != COMPANIES[name].cik:
             raise SecError("the list is of another company")
-        return Listed(content, _filings(name, page["filings"]["recent"]), tuple(file["name"] for file in page["filings"]["files"]))
+        recent = page["filings"]["recent"]
+        return Listed(content, _filings(name, recent), tuple(file["name"] for file in page["filings"]["files"]), with_pages=frozenset(
+            number for number, has in zip(recent["accessionNumber"], recent["isXBRL"], strict=True) if has))
     except (ValueError, KeyError, TypeError, AttributeError) as e:
         raise SecError(f"the list of filings has another shape: {type(e).__name__}") from e
 
@@ -219,7 +245,7 @@ def listed() -> dict[str, Listed]:
 
 def new_run() -> None:
     """Forget what the SEC answered."""
-    for held in (_look, _older, ready_made):
+    for held in (_look, _older, ready_made, _contents):
         held.cache_clear()
 
 
@@ -236,8 +262,17 @@ def _plan(now: datetime, found: dict[str, Listed]) -> list[Table]:
         if not held.error:
             look = max([sunday, *(filing.filed for filing in held.filings if _kind(filing.form) in REPORTS and filing.filed <= today)])
             tables.append((name + FIGURES, int(f"{look:%Y%m%d}")))
+            tables += [(name + kind, day) for day in _yearly(held) for kind in (CONTENTS, *STATEMENTS)]
     gone = {name: int(f"{company.left:%Y%m%d}") for name, company in COMPANIES.items() if company.left}
     return tables + [(name + kind, day) for name, day in gone.items() for kind in (CLOSED, FIGURES)]
+
+
+def _yearly(held: Listed) -> dict[int, Filing]:
+    """The newest yearly report and its corrections, by filing date, if the SEC makes pages of them."""
+    reports = [filing for filing in held.filings if _kind(filing.form) == YEARLY]  # newest first
+    newest = next((filing.filed for filing in reports if filing.form == YEARLY), date.max)
+    return {int(f"{filing.filed:%Y%m%d}"): filing for filing in reversed(reports)
+            if filing.filed >= newest and filing.number in held.with_pages}
 
 
 def _list_today(name: str, now: datetime) -> Table:
@@ -361,7 +396,7 @@ def read_figures(name: str, content: bytes, found: Listed) -> Reading:
             if counts.setdefault((count.name, words, start, frequency), count) != count:
                 raise SecError(f"{concept} has two values for the period to {row['end']} in one filing")
     used = {row["accn"] for concept in facts for rows in facts[concept]["units"].values() for row in rows}
-    review = list(_missing(company, list(known.values()), used, named))
+    review = list(_missing(company, list(known.values()), used, named, {filing.number for filing in _yearly(found).values()}))
     if unlisted:
         review.append(f"{_many(len(unlisted), 'filing')} with figures {'is' if len(unlisted) == 1 else 'are'} on no list, "
                       f"so they are left out: {', '.join(sorted(unlisted))}")
@@ -373,27 +408,178 @@ def _many(number: int, thing: str) -> str:
     return f"{number} {thing}{'s' * (number != 1)}"
 
 
-def _missing(company: Company, filings: list[Filing], used: set[str], found: set[str]) -> Iterator[str]:
-    """What a report does not have. Those from before the SEC had any figures are left out."""
+def _missing(company: Company, filings: list[Filing], used: set[str], found: set[str], read: set[str]) -> Iterator[str]:
+    """What a report does not have. Those from before the SEC had any figures are left out.
+
+    read: the filings whose own pages we read.
+    """
     first = min((filing.filed for filing in filings if filing.number in used), default=date.max)
     reports = sorted((f for f in filings if _kind(f.form) in REPORTS and f.filed >= first), key=lambda f: f.filed)
     for filing in reports:
         if filing.number not in used:
-            yield f"the {filing.form} filed on {filing.filed} has no ready-made figures"
+            yield f"the {filing.form} filed on {filing.filed} has no ready-made figures" + (
+                ", so they are read from its own pages" if filing.number in read else "")
     for item, concept in company.items.items():
         if without := [f for f in reports if f.number in used and f"{concept}{IN}{f.number}" not in found]:
             ends = [without[0], without[-1]][:len(without)]
             yield f"{item}: no {concept} in {_many(len(without), 'filing')}: {' to '.join(f'{f.form} of {f.filed}' for f in ends)}"
 
 
+# The pages of a yearly report
+
+@cache
+def _contents(folder: str) -> bytes:
+    return _ask(folder + "FilingSummary.xml")
+
+
+def _pages(content: bytes) -> list[tuple[str, str]]:
+    """The title and the file of each page."""
+    soup = BeautifulSoup(content.split(b"?>", 1)[-1], "html.parser")
+    found = [(report.find("shortname"), report.find("htmlfilename")) for report in soup.find_all("report")]
+    pages = [(_words(title), _words(file)) for title, file in found if title and file]
+    if not pages:
+        raise SecError("the contents of the yearly report have another shape")
+    return pages
+
+
+def _words(part: Any) -> str:
+    return " ".join(part.get_text(" ").split())
+
+
+def _page_of(statement: Statement, pages: list[tuple[str, str]]) -> str | None:
+    """The file with a statement of the whole group, or None if no title says so."""
+    plain = [(title.lower().replace("statements", "statement").replace("sheets", "sheet"), file) for title, file in pages]
+    for wanted in statement.titles:
+        files = [file for title, file in plain if title == f"consolidated {wanted}"]
+        if len(files) > 1:
+            raise SecError(f"{len(files)} pages have the title of the {wanted}")
+        if files:
+            if not re.fullmatch(r"R\d+\.htm", files[0]):
+                raise SecError(f"the page with the title of the {wanted} is not one of the filing's own")
+            return files[0]
+    return None
+
+
+class Column(NamedTuple):
+    """What the numbers under one heading are."""
+
+    start: date
+    currency: str
+    symbol: str
+    scale: int  # how many digits the page leaves out
+
+
+def _columns(rows: list[Tag], statement: Statement, year_ends: int) -> list[Column]:
+    """What the headings of a page say. Anything we do not know is refused."""
+    title = _words(rows[0].find("th", class_="tl"))
+    over = [_words(cell) for cell in rows[0].find_all("th", class_="th")]
+    if not statement.level:
+        if set(over) != {"12 Months Ended"}:
+            raise SecError(f"the page is not about 12 months, but: {', '.join(over)}")
+        over = [_words(cell) for cell in rows[1].find_all("th", class_="th")]
+    scales = {symbol: SCALES[words] for symbol, words in re.findall(rf"(\S+) in ({'|'.join(SCALES)})\b", title)}
+    whole = re.search(r" - ([A-Z]{3}) \((\S+?)\)", title)
+    columns = []
+    for words in over:
+        said = re.fullmatch(r"([A-Z][a-z]{2})[a-z]*\.? (\d{1,2}), (\d{4})(?: ([A-Z]{3}) \((\S+?)\))?(?: \S+ / shares)?(?: shares)?", words)
+        if not said or said[1] not in MONTHS or not (said[4] or whole):
+            raise SecError(f"a column has a heading we do not know: {words}")
+        currency, symbol = (said[4], said[5]) if said[4] else (whole[1], whole[2])  # type: ignore[index]
+        if currency not in UNITS:
+            raise SecError(f"a column is in a currency we do not know: {currency}")
+        last = date(int(said[3]), MONTHS.index(said[1]) + 1, int(said[2]))
+        period = _period(None, last.isoformat(), year_ends)
+        if period is None or period[0] != "A":
+            raise SecError(f"a column does not end with the company's year: {words}")
+        columns.append(Column(period[1], currency, symbol, scales.get(symbol, 0)))
+    return columns
+
+
+def _number(words: str, symbol: str) -> Decimal | None:
+    """A number as printed, or None if the cell is empty. Brackets mean it is below zero."""
+    if not words:
+        return None
+    said = re.fullmatch(r"([^\w\s(.,-]+ ?)?(\()?(\d{1,3}(?:,\d{3})*|\d+)(\.\d+)?(\))?", words)
+    if not said or bool(said[2]) != bool(said[5]):
+        raise SecError(f"a cell is not a number: {words}")
+    if said[1] and said[1].strip() != symbol:
+        raise SecError(f"a cell has another currency than its column: {words}")
+    return Decimal(said[3].replace(",", "") + (said[4] or "")) * (-1 if said[2] else 1)
+
+
+def read_statement(name: str, kind: str, content: bytes, filing: Filing) -> Reading:
+    """The figures on one page of a yearly report. A row counts only if it has the SEC's exact name for the figure."""
+    company, statement = COMPANIES[name], STATEMENTS[kind]
+    table = BeautifulSoup(content, "html.parser", from_encoding="utf-8").find("table", class_="report")
+    rows = table.find_all("tr") if isinstance(table, Tag) else []
+    if len(rows) < 3:
+        raise SecError("the page has no table of figures")
+    columns = _columns(rows, statement, company.year_ends)
+    newest = max(period_end("A", column.start) for column in columns)
+    if newest != filing.period:
+        raise SecError(f"the page is about the year to {newest}, and the filing about {filing.period}")
+    wanted = {f"defref_{company.names}_{concept}": (item, concept) for item, concept in company.items.items() if item in statement.items}
+    counts: dict[tuple[str, str, date], Count] = {}
+    for row in rows:
+        link = row.find("a", onclick=True)
+        known = re.search(r"'(defref_[^']+)'", str(link["onclick"])) if isinstance(link, Tag) else None
+        if known and "=" in known[1]:
+            break  # from here on it is about parts of the company
+        if not known or known[1] not in wanted:
+            continue
+        item, concept = wanted[known[1]]
+        each = item == "earnings_per_share"
+        if each != ("per share" in _words(link)):
+            raise SecError(f"{concept} should be {'' if each else 'an amount, not '}per share")
+        cells = row.find_all("td", class_=["num", "nump", "text"])
+        if len(cells) != len(columns):
+            raise SecError(f"{concept} has {len(cells)} cells under {len(columns)} columns")
+        for cell, column in zip(cells, columns, strict=True):
+            value = _number(_words(cell), column.symbol)
+            if value is None:
+                continue
+            words, currency, move = UNITS[column.currency + "/shares" * each]
+            words += "" if currency == company.currency else CONVERTED
+            count = Count(f"{concept}{IN}{filing.number}", column.start, value if each else value.scaleb(column.scale - move),
+                          filing.public_at, words, "A")
+            if counts.setdefault((count.name, words, column.start), count) != count:
+                raise SecError(f"{concept} has two values for one year on the page")
+    named = {name for name, _, _ in counts}
+    return Reading(list(counts.values()), filings=[filing], needs_review=[
+        f"{item}: no {concept} in the {filing.form} of {filing.filed}" for item, concept in wanted.values()
+        if f"{concept}{IN}{filing.number}" not in named])
+
+
+def _fetch_yearly(name: str, kind: str, number: int, keep: Keep) -> Reading:
+    filing = _yearly(_look(name))[number]
+    folder = FOLDER.format(COMPANIES[name].cik, filing.number.replace("-", ""))
+    contents = _contents(folder)
+    if kind == CONTENTS:
+        keep(contents)
+        _pages(contents)
+        return Reading([], address=folder + "FilingSummary.xml")
+    file = _page_of(STATEMENTS[kind], _pages(contents))
+    if file is None:
+        keep(contents)
+        if filing.form == YEARLY:
+            raise SecError(f"no page has the title of the {STATEMENTS[kind].titles[0]}")
+        return Reading([], address=folder + "FilingSummary.xml",
+                       needs_review=[f"the {filing.form} filed on {filing.filed} has no page with this statement"])
+    content = _ask(folder + file)
+    keep(content)
+    return replace(read_statement(name, kind, content, filing), address=folder + file)
+
+
 def _company_of(table: str) -> tuple[str, str]:
     """A table's company, and which kind it is."""
     return next((name, table.removeprefix(name)) for name in COMPANIES if table.startswith(name + " ")
-                and table.removeprefix(name) in (LIST, OLDER, CLOSED, FIGURES))
+                and table.removeprefix(name) in (LIST, OLDER, CLOSED, FIGURES, CONTENTS, *STATEMENTS))
 
 
 def _fetch(table: str, number: int, keep: Keep) -> Reading:
     name, kind = _company_of(table)
+    if kind == CONTENTS or kind in STATEMENTS:
+        return _fetch_yearly(name, kind, number, keep)
     found = _look(name)
     if kind == FIGURES:
         content = ready_made(name)
@@ -425,7 +611,7 @@ def _describe(table: str, entity: str) -> Item:
 
 def _list_of(table: str, content: bytes) -> list[Filing] | None:
     name, kind = _company_of(table)
-    return None if kind == FIGURES else read_list(name, content).filings
+    return read_list(name, content).filings if kind in (LIST, OLDER, CLOSED) else None
 
 
 SEC = Feed(

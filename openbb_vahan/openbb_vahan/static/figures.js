@@ -271,5 +271,7 @@ export function companyOf(results, picks, symbol, feed) {
   const own = results.filter((row) => row.company === company)
   const order = Object.values(feed.tables)
   const measures = [...new Set(own.map((row) => row.measure))].sort((a, b) => order.indexOf(a) - order.indexOf(b))
-  return { companies, company, own, measures, measure: measures.includes(picks.measure) ? picks.measure : measures[0] }
+  const measure = measures.includes(picks.measure) ? picks.measure : measures[0]
+  const items = [...new Set(own.filter((row) => row.measure === measure).map((row) => row.item))]
+  return { companies, company, own, measures, measure, items, item: [picks.filed, feed.start?.item, items[0]].find((name) => items.includes(name)) }
 }

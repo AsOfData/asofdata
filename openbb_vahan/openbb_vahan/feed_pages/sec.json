@@ -9,7 +9,7 @@
   "cadence": "Quarterly and yearly, looked for daily",
   "about": "What Indian companies listed in the US, Novelis and overseas rivals of Indian IT file there: revenue, profit, assets and cash flow.",
   "credit": "Source: US Securities and Exchange Commission filings. Compiled by AsOfData.",
-  "caution": "Figures are as filed, for the whole group. Novelis belongs to Hindalco, but these are not Hindalco’s results. Indian companies print the newest year in US dollars too; that is their own conversion. Companies with different accounting standards are not ranked together. “Known on” is when the SEC made the filing public. Results can be known in India days earlier. Nothing is adjusted for share splits, so earnings per share from before one do not compare with later ones. A dash means the filing gives no figure; it is not zero.",
+  "caution": "Figures are as filed, for the whole group unless they say “company only”. Figures in crore rupees are from the results papers, in Indian accounting standards (Ind AS). Novelis belongs to Hindalco, but these are not Hindalco’s results. Indian companies print the newest year in US dollars too; that is their own conversion. Companies with different accounting standards are not ranked together. “Known on” is when the SEC made the filing public. Results can be known in India days earlier. Nothing is adjusted for share splits, so earnings per share from before one do not compare with later ones. A dash means the filing gives no figure; it is not zero.",
   "tables": {
     "revenue": "Revenue",
     "net_profit": "Net profit, owners’ share",

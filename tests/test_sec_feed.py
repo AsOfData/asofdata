@@ -22,6 +22,7 @@ from openbb_vahan.feeds import FEEDS
 from openbb_vahan.record_index import update
 from openbb_vahan.sec_feed import SecError, made_public
 from openbb_vahan.tables import Tables
+from test_sec_results import FILING, attached, whole
 
 CONTACT = "Made Up Company someone@example.com"
 LIST, FIGURES = "Infosys list of filings", "Infosys ready-made figures"
@@ -89,6 +90,7 @@ def sec(monkeypatch):
     monkeypatch.setattr(polite.time, "sleep", fake.waits.append)
     monkeypatch.setattr(sec_feed, "datetime", Clock)
     monkeypatch.setattr(sec_feed, "COMPANIES", {"Infosys": sec_feed.COMPANIES["Infosys"]})
+    monkeypatch.setattr(sec_feed, "RESULTS", {})  # the papers of a 6-K have tests of their own, at the end
     monkeypatch.setattr(collector, "datetime", Clock)
     fake.new_run = sec_feed.new_run
     fake.new_run()
@@ -417,6 +419,7 @@ def test_the_page_gets_no_link_file_name_or_fingerprint(run, tmp_path):
 # Other companies. Each has the shape of the real one's figures, with a few of its numbers
 
 REAL = dict(sec_feed.COMPANIES)
+RESULTS = dict(sec_feed.RESULTS)
 
 
 def serve(sec, name, filed, figures, older=None):
@@ -878,3 +881,97 @@ def test_it_says_where_the_figures_of_such_a_report_come_from(wipro):
 def test_later_looks_of_the_morning_ask_nothing_for_these_pages(wipro, morning):
     assert len(morning(6)) == 6
     assert [morning(7), morning(8)] == [[], []]
+
+
+# Quarterly results from Form 6-K
+
+OCTOBER = (FILING.number, "6-K", "2026-10-23", "2026-10-23T15:45:00.000Z", "2026-09-30", FILING.about)
+OTHER = ("0001067491-26-000040", "6-K", "2026-10-13", "2026-10-13T11:25:00.000Z", "2026-10-13", "INDEX")
+LONG_AGO = ("0001067491-25-000034", "6-K", "2025-10-16", "2025-10-16T15:20:00.000Z", "2025-10-16", FILING.about)
+DAYS_AFTER = ("0001067491-25-000036", "6-K", "2025-10-21", "2025-10-21T13:53:00.000Z", "2025-09-30", FILING.about)
+OLD_NOTE = ("0001067491-25-000032", "6-K", "2025-09-08", "2025-09-08T16:05:00.000Z", "2025-09-08", "INDEX")
+PAPERS, INDIAN, DOLLARS = "Infosys 6-K papers", "Infosys 6-K results, Ind AS", "Infosys 6-K results, IFRS"
+
+
+def whole_file(row):
+    folder = row[0].replace("-", "")
+    return f"https://www.sec.gov/Archives/edgar/data/1067491/{folder}/{row[0]}.txt"
+
+
+def number(row):
+    return int(row[0].replace("-", ""))
+
+
+def year_ago(content):
+    return content.replace(b"2025", b"2024").replace(b"2026", b"2025")
+
+
+@pytest.fixture
+def quarterly(sec, monkeypatch):
+    monkeypatch.setattr(sec_feed, "RESULTS", RESULTS)
+    sec.answers |= {LIST_PAGE: listing([OCTOBER, OTHER, DAYS_AFTER, LONG_AGO, OLD_NOTE, FILED[-2]]), whole_file(OCTOBER): whole(),
+                    whole_file(OTHER): whole(attached("COMPANY STATEMENT", "words")), whole_file(LONG_AGO): year_ago(whole())}
+    return sec
+
+
+def test_a_years_filings_are_saved_and_those_about_results_are_read(quarterly):
+    wanted = [(table, year) for table, year in FEEDS["sec"].tables(FRIDAY) if "6-K" in table]
+    assert wanted == [(PAPERS, number(OCTOBER)), (INDIAN, number(OCTOBER)), (DOLLARS, number(OCTOBER)), (PAPERS, number(OTHER)),
+                      (PAPERS, number(LONG_AGO)), (INDIAN, number(LONG_AGO)), (DOLLARS, number(LONG_AGO))]
+
+
+def test_an_older_quarter_is_known_from_its_own_results_day(quarterly, run, tmp_path):
+    run()
+    known = {e["period"]: e["known_at"][:10] for e in held(tmp_path, "revenue") if e["item"] == "Infosys, group, Ind AS" and e["period_type"] == "quarter"}
+    assert known == {"2025-04 to 2025-06": "2025-10-16", "2025-07 to 2025-09": "2025-10-16", "2026-04 to 2026-06": "2026-10-23", "2026-07 to 2026-09": "2026-10-23"}
+
+
+def test_history_adds_the_older_filings(quarterly):
+    more = [table for table in FEEDS["sec"].history(FRIDAY) if table not in FEEDS["sec"].tables(FRIDAY)]
+    assert more == [(PAPERS, number(DAYS_AFTER)), (INDIAN, number(DAYS_AFTER)), (DOLLARS, number(DAYS_AFTER)), (PAPERS, number(OLD_NOTE))]
+
+
+def test_results_from_before_the_layout_we_know_are_saved_but_not_read(quarterly):
+    old = ("0001067491-17-000004", "6-K", "2017-01-13", "2017-01-13T05:00:10.000Z", "2016-12-31", FILING.about)
+    quarterly.answers[LIST_PAGE] = listing([OCTOBER, old, FILED[-2]])
+    assert [table for table, year in FEEDS["sec"].history(FRIDAY) if year == number(old)] == [PAPERS]
+
+
+def test_each_filing_is_asked_for_once_as_one_file(quarterly, tmp_path, monkeypatch):
+    monkeypatch.setattr(notify, "send", lambda message: None)
+    for _ in range(2):
+        quarterly.new_run()
+        assert main(["--data-dir", str(tmp_path), "--feed", "sec"]) == 0
+    assert [address for address in quarterly.asked if "Archives" in address] == [whole_file(OCTOBER), whole_file(OTHER), whole_file(LONG_AGO)]
+    originals = [path.read_bytes() for path in (tmp_path / "raw").rglob("*") if path.is_file()]
+    assert quarterly.answers[whole_file(OCTOBER)] in originals and quarterly.answers[whole_file(OTHER)] in originals
+
+
+def test_quarters_show_as_group_company_only_and_dollars(quarterly, run, tmp_path):
+    run()
+    quarter = ("quarter", "2026-07 to 2026-09")
+    assert {key[:2]: value for key, value in shown(tmp_path, "net_profit").items() if key[2:] == quarter} == {
+        ("Infosys, group, Ind AS", "crore rupees"): 7823, ("Infosys, company only, Ind AS", "crore rupees"): 7893, ("Infosys, group, IFRS", "million US dollars"): 817}
+    entry = next(e for e in held(tmp_path, "revenue") if e["item"] == "Infosys, group, Ind AS" and e["period"] == quarter[1])
+    assert (entry["company"], entry["accounting_standard"], entry["form"], entry["board_day"], entry["board_time"], entry["known_at"]) == (
+        "Infosys", "Ind AS", "6-K", "2026-10-23", None, "2026-10-23T21:15:00+05:30")
+    assert {row["Board approved on"] for row in sheet(tmp_path, "Quarterly results") if row["Filing number"] == OCTOBER[0]} == {datetime(2026, 10, 23)}
+
+
+def test_the_list_of_filings_names_the_papers_in_each(quarterly, run, tmp_path):
+    run()
+    rows = {row["Filing number"]: row["Papers in it"] for row in sheet(tmp_path, "Filings")}
+    assert rows[OCTOBER[0]] == "DISCLOSURE OF RESULTS; IFRS USD PRESS RELEASE; FORM OF RELEASE TO STOCK EXCHANGES"
+    assert (rows[OTHER[0]], rows[DAYS_AFTER[0]]) == ("DISCLOSURE OF RESULTS; COMPANY STATEMENT", None)
+
+
+def test_a_paper_that_cannot_be_read_costs_only_its_own_table(quarterly, tmp_path):
+    quarterly.answers[whole_file(OCTOBER)] = whole().replace(b"crore, except", b"lakh, except")
+    records = collect(tmp_path, FEEDS["sec"], FEEDS["sec"].tables(FRIDAY), attempts=1)
+    assert [record["dimension"] for record in records if record["error"]] == [INDIAN]
+    assert next(record for record in records if record["error"])["sha256"]
+
+
+def test_later_looks_ask_nothing_for_the_papers(quarterly, morning):
+    assert len(morning(6)) == 5
+    assert morning(7) == []

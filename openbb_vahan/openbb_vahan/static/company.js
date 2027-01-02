@@ -15,10 +15,8 @@ const sentence = (text) => text[0].toUpperCase() + text.slice(1)
 export async function loadCompany(picks, symbol, asked, now) {
   const { results, beside_official: beside, beside_fuel_use: fuel } = await get('companies', asked)
   if (!results.length) return { results, now }
-  const { companies, company, own, measures, measure } = companyOf(results, picks, symbol, feed)
+  const { companies, company, own, measures, measure, items, item } = companyOf(results, picks, symbol, feed)
   const measured = own.filter((row) => row.measure === measure)
-  const items = unique(measured, 'item')
-  const item = items.includes(picks.filed) ? picks.filed : items[0]
   const kinds = kindsOf(measured.filter((row) => row.item === item))
   const kind = oneOf(picks.filed_kind || feed.start?.kind, kinds)
   const rows = measured.filter((row) => row.item === item && row.period_type === kind).sort((a, b) => a.period.localeCompare(b.period))

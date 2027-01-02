@@ -134,6 +134,7 @@ class Filing:
     period: date | None = None  # the last day of what it reports on
     standard: str | None = None  # accounting standard
     board_time: datetime | None = None  # when the board approved it, if the paper says so
+    board_day: date | None = None  # the same, if it gives only the day
 
 
 @dataclass(frozen=True)
@@ -149,6 +150,7 @@ class Reading:
     needs_review: list[str] = field(default_factory=list)  # parts that a person must look at, and why
     drafts: list[Draft] = field(default_factory=list)
     decision: dict[str, Any] | None = None  # what a person decided about a draft
+    papers: dict[str, list[str]] = field(default_factory=dict)  # a filing's number -> the subjects of its papers
     filings: list[Filing] = field(default_factory=list)  # those the numbers are from, in a feed with `filing_of`
     odd_periods: int = 0  # numbers left out because their period is not a quarter, half year or year
     again: bool = False  # whether this is another reading of a file we had already read
@@ -205,7 +207,8 @@ class Feed:
     # For a feed whose one table holds the numbers of many filings: the number of the filing a row is from. Each
     # filing is then a version of its own, known from when that filing became public.
     filing_of: Callable[[str], str] | None = None
-    list_of: Callable[[str, bytes], list[Filing] | None] | None = None  # reads a saved list of filings, for the Excel file
+    # Reads a saved list of filings, for the Excel file. It gets a way to read the file, because most files are no list.
+    list_of: Callable[[str, Callable[[], bytes]], list[Filing] | None] | None = None
     # What a run collects, from the lists of files it has saved, or None if they are not all there. With this, a later look
     # at a finished run asks the source nothing.
     tables_from: Callable[[datetime, Callable[[Table], bytes | None]], list[Table] | None] | None = None

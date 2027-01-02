@@ -641,15 +641,6 @@ test('dates are shown as they are, because they need not be regular', () => {
   assert.deepEqual(figures.lineOf([day('2025-04-01', 1), day('2012-04-01', 2)]).periods, ['2012-04-01', '2025-04-01'])
 })
 
-test('the ranking is of the latest period, biggest first, without totals and blanks', () => {
-  const rows = [figure('A', '2026-10', 99), figure('A', '2026-11', 5), figure('B', '2026-11', 7), figure('C', '2026-11', null), figure('ALL', '2026-11', 12, { is_total: true })]
-  assert.deepEqual(figures.ranking(rows), { period: '2026-11', rows: [{ item: 'B', value: 7 }, { item: 'A', value: 5 }] })
-})
-
-test('a table of totals only has no ranking', () => {
-  assert.equal(figures.ranking([figure('ALL', '2026-11', 12, { is_total: true })]), null)
-})
-
 test('the first item shown is the largest total, so India and not one company', () => {
   assert.equal(figures.firstItem([figure('GRAND TOTAL', '2026-11', 24038, { is_total: true }), figure('RIL TOTAL', '2026-11', 6272, { is_total: true }), figure('BLANK', '2026-11', null, { is_total: true })]), 'GRAND TOTAL')
 })
@@ -668,12 +659,6 @@ test('a promise that is due and that nobody has checked says so', () => {
   assert.equal(figures.promiseStatus({ status: 'met' }), 'met')
 })
 
-test('the ranking can be of an earlier period', () => {
-  const rows = [figure('A', '2026-10', 99), figure('A', '2026-11', 5)]
-  assert.deepEqual(figures.ranking(rows, '2026-10'), { period: '2026-10', rows: [{ item: 'A', value: 99 }] })
-  assert.equal(figures.ranking(rows, '2026-09'), null)
-})
-
 test('a period is over only when its last month is', () => {
   assert.equal(figures.isOver('2026-11', '2026-12-29T20:06:00+05:30'), true)
   assert.equal(figures.isOver('2026-12', '2026-12-29T20:06:00+05:30'), false)
@@ -688,6 +673,8 @@ test('a figure is compared with the period before and the same one last year', (
   const rows = [figure('A', '2025-11', 50), figure('A', '2026-10', 80), figure('A', '2026-11', 100)]
   const found = figures.standingOf(rows, '2026-11')
   assert.deepEqual([found.value, found.on_previous, found.on_year], [100, 0.25, 1])
+  assert.equal(found.before, 50)
+  assert.equal(figures.standingOf(rows, '2026-10').before, null)
   assert.equal(found.row, rows[2])
 })
 
@@ -721,6 +708,159 @@ test('what is picked falls back to something the table has', () => {
   assert.deepEqual(figures.pickedOf(rows, {}, now), { kind: 'month', item: 'B', period: '2026-11' })
   assert.deepEqual(figures.pickedOf(rows, { item: 'A', period: '2026-12', kind: 'quarter' }, now), { kind: 'month', item: 'A', period: '2026-12' })
   assert.deepEqual(figures.pickedOf(rows.slice(2), { item: 'Z', period: '1999-01' }, now), { kind: 'month', item: 'B', period: '2026-12' })
+})
+
+// ---- The same layout as vehicle registrations ----
+
+const all = (period, value) => figure('ALL', period, value, { is_total: true })
+const fy = (item, period, value, more = {}) => figure(item, period, value, { period_type: 'financial year', ...more })
+
+test('parts have a share only if they add up to the printed total', () => {
+  const rows = [figure('A', '2026-11', 60), figure('B', '2026-11', 40), figure('SUB', '2026-11', 60, { is_total: true }), all('2026-11', 100)]
+  assert.equal(figures.totalOf(rows, '2026-11').value, 100)
+  assert.equal(figures.totalOf([...rows.slice(0, 3), all('2026-11', 130)], '2026-11'), null)
+  assert.equal(figures.totalOf([rows[0], all('2026-11', 60)], '2026-11'), null) // one part is not a mix
+  assert.equal(figures.totalOf(rows.slice(0, 2), '2026-11'), null)
+  assert.equal(figures.totalOf(rows, '2026-10'), null)
+})
+
+test('a total may differ from its parts by their rounding, and by no more', () => {
+  const rows = (total) => [figure('A', '2026-11', 1.2), figure('B', '2026-11', 2.3), all('2026-11', total)]
+  assert.equal(figures.totalOf(rows(3.6), '2026-11').value, 3.6)
+  assert.equal(figures.totalOf(rows(3.7), '2026-11'), null)
+})
+
+test('each item has its growth, its share and its part of the growth of the total, biggest first', () => {
+  const rows = [figure('A', '2025-11', 50), figure('B', '2025-11', 50), all('2025-11', 100), figure('A', '2026-11', 60), figure('B', '2026-11', 90), all('2026-11', 150)]
+  const [b, a] = figures.itemsOf(rows, '2026-11')
+  assert.deepEqual([b.item, b.value, b.before, b.on_year, b.share], ['B', 90, 50, 0.8, 0.6])
+  assert.ok(Math.abs(b.share_gained - 0.1) < 1e-9 && Math.abs(b.contribution - 0.4) < 1e-9 && Math.abs(a.contribution - 0.1) < 1e-9)
+  assert.deepEqual(b.trend, [50, null, null, null, null, null, null, null, null, null, null, null, 90])
+})
+
+test('items without a real total have growth and no share, and a blank is left out', () => {
+  const [a, ...others] = figures.itemsOf([fy('A', '2024-25', 10), fy('A', '2025-26', 15), fy('B', '2025-26', null)], '2025-26')
+  assert.deepEqual([a.on_year, a.share, a.share_gained, a.contribution, others.length], [0.5, null, null, null, 0])
+})
+
+test('a table that has only totals still lists them', () => {
+  assert.deepEqual(figures.itemsOf([all('2026-11', 5)], '2026-11').map((row) => row.item), ['ALL'])
+})
+
+test('growth from a loss or from zero is unknown', () => {
+  const grown = (before) => figures.standingOf([fy('A', '2024-25', before), fy('A', '2025-26', 15)], '2025-26').on_year
+  assert.deepEqual([grown(-10), grown(0), grown(10)], [null, null, 0.5])
+})
+
+test('the growth grid has the twelve months of the picked year', () => {
+  const rows = ['2025-03', '2026-02', '2026-11'].map((period) => figure('A', period, 1))
+  assert.deepEqual(figures.columnsOf(rows, '2026-11').slice(0, 2).concat(figures.columnsOf(rows, '2026-11').at(-1)), ['2026-01', '2026-02', '2026-12'])
+  assert.equal(figures.columnsOf(rows, '2025-03')[0], '2025-01')
+})
+
+test('the growth grid of other periods has the last twelve we hold, up to the picked one if that is older', () => {
+  const rows = Array.from({ length: 15 }, (_, i) => fy('A', `${2011 + i}-${12 + i}`, i))
+  assert.deepEqual([figures.columnsOf(rows, '2025-26').length, figures.columnsOf(rows, '2025-26')[0], figures.columnsOf(rows, '2025-26').at(-1)], [12, '2014-15', '2025-26'])
+  assert.equal(figures.columnsOf(rows, '2012-13').at(-1), '2012-13')
+})
+
+test('quarters that begin in other months get no column beside these', () => {
+  const quarter = (item, period) => figure(item, period, 1, { period_type: 'quarter' })
+  const rows = [quarter('A', '2026-04 to 2026-06'), quarter('B', '2026-06 to 2026-08'), quarter('A', '2026-07 to 2026-09')]
+  assert.deepEqual(figures.columnsOf(rows, '2026-07 to 2026-09'), ['2026-04 to 2026-06', '2026-07 to 2026-09'])
+})
+
+test('periods have short names for the head of a grid', () => {
+  const names = [['2026-11', 'month'], ['2025-26', 'financial year'], ['2026-07 to 2026-09', 'quarter'], ['2025-09 to 2026-08', 'year'], ['2026-04-01', 'date']]
+  assert.deepEqual(names.map(([period, kind]) => figures.shortPeriod(period, kind)), ['Nov', '25-26', 'Jul–Sep 26', 'to Aug 26', '01 Apr 26'])
+})
+
+test('months become a year beside the year before it, up to the picked year', () => {
+  const rows = [figure('A', '2025-12', 1), figure('A', '2026-12', 2), figure('A', '2027-01', 3)]
+  assert.deepEqual(figures.monthsOf(rows, '2026-12', '2027-01-02T01:00:00+05:30'), [month('2025-12', 1), month('2026-12', 2)])
+  assert.equal(figures.monthsOf(rows, '2027-01', '2027-01-02T01:00:00+05:30').at(-1).complete, false)
+})
+
+test('what broke its own pattern is found by the same rules as for vehicles', () => {
+  const run = (values) => values.map((value, i) => fy('A', `${2010 + i}-${11 + i}`, value))
+  const said = (values) => figures.standoutsOf(run(values), `${2009 + values.length}-${10 + values.length}`, String).map((found) => found.text)
+  assert.deepEqual(said([10, 11, 12, 13, 14, 12]), ['First fall on last year after 4 rises'])
+  assert.deepEqual(said([10, 11, 12, 13, 14, 15]), ['Highest of the 6 years we hold: 15'])
+  assert.deepEqual(said([15, 14, 13, 12, 11]), ['Down on last year 4 years running', 'Lowest of the 5 years we hold: 11'])
+  assert.deepEqual(said([10, 11]), [])
+})
+
+test('a run does not reach across periods we do not hold', () => {
+  const rows = [2010, 2011, 2012, 2013, 2014, 2020, 2021].map((y, i) => fy('A', `${y}-${y - 1999}`, 20 - i))
+  assert.deepEqual(figures.standoutsOf(rows, '2021-22', String).map((found) => found.text), ['Lowest of the 7 years we hold: 14'])
+})
+
+test('an item with no figure for the period does not stand out', () => {
+  const rows = Array.from({ length: 12 }, (_, i) => fy('A', `${2010 + i}-${11 + i}`, i + 1))
+  assert.deepEqual(figures.standoutsOf(rows, '2025-26', String), [])
+})
+
+test('two items are compared from 100 at the first period both have above zero', () => {
+  const a = [fy('A', '2022-23', -5), fy('A', '2023-24', 10), fy('A', '2024-25', 20)]
+  const b = [fy('B', '2022-23', 5), fy('B', '2023-24', 50), fy('B', '2024-25', 25), fy('B', '2025-26', 9)]
+  assert.deepEqual(figures.comparedOf(a, b), { periods: ['2023-24', '2024-25'], lines: [[100, 200], [100, 50]] })
+  assert.deepEqual(figures.comparedOf(a, [fy('B', '2010-11', 5)]).periods, [])
+  const gap = [fy('A', '2022-23', 10), fy('A', '2024-25', 20)]
+  assert.deepEqual(figures.comparedOf(gap, gap), { periods: ['2022-23', '2023-24', '2024-25'], lines: [[100, null, 200], [100, null, 200]] })
+})
+
+test('the list of companies gives each one its own latest finished period, and those that stopped come last', () => {
+  const now = '2027-01-02T01:00:00+05:30'
+  const rows = [fy('A', '2025-26', 5, { standard: 'IFRS' }), fy('OLD', '2022-23', 7, { standard: 'IFRS' }), figure('PEER', '2025-09 to 2026-08', 9, { standard: 'US GAAP', period_type: 'year' }),
+    fy('A', '2026-27', 6, { standard: 'IFRS' })]
+  const groups = figures.everyoneOf([{ unit: 'dollars', rows }], 'financial year', '2025-26', now)
+  assert.deepEqual(groups.map((g) => [g.standard, g.unit, g.items.map((row) => [row.item, row.period, row.value])]),
+    [['IFRS', 'dollars', [['A', '2025-26', 5], ['OLD', '2022-23', 7]]], ['US GAAP', 'dollars', [['PEER', '2025-09 to 2026-08', 9]]]])
+})
+
+test('the list keeps every company of the picked one’s group, also those with another year-end', () => {
+  const own = { standard: 'US GAAP', unit: 'dollars', items: [{ item: 'ACN', period: '2025-09 to 2026-08', value: 74 }] }
+  const groups = [
+    { standard: 'US GAAP', unit: 'dollars', items: [{ item: 'BIG', period: '2025-26', value: 90 }, { item: 'ACN', period: '2025-09 to 2026-08', value: 74 }, { item: 'CTSH', period: '2025-01 to 2025-12', value: 21 }] },
+    { standard: 'IFRS', unit: 'dollars', items: [{ item: 'INFY', period: '2025-26', value: 20 }] },
+  ]
+  const names = (found) => found.map((group) => [group.standard, group.items.map((row) => row.item)])
+  assert.deepEqual(names(figures.listedOf(own, groups)), [['US GAAP', ['BIG', 'ACN', 'CTSH']], ['IFRS', ['INFY']]])
+})
+
+test('the list shows the picked period, also where it is not over and so in no group yet', () => {
+  const row = { item: 'A', period: '2026-27', value: 1, share: 0.5 }
+  const listed = (items) => figures.listedOf({ standard: 'IFRS', unit: 'dollars', items: [row] }, items.length ? [{ standard: 'IFRS', unit: 'dollars', items }] : [])[0].items
+  assert.deepEqual(listed([{ item: 'B', period: '2025-26', value: 2 }]).map((r) => r.item), ['A', 'B'])
+  assert.equal(listed([{ item: 'A', period: '2026-27', value: 1 }])[0], row)
+  assert.deepEqual(listed([]), [row])
+})
+
+test('a group of the same accounting standard in another unit stays apart', () => {
+  const own = { standard: 'IFRS', unit: 'dollars', items: [{ item: 'A' }] }
+  const found = figures.listedOf(own, [{ standard: 'IFRS', unit: 'rupees', items: [{ item: 'B' }] }])
+  assert.deepEqual(found.map((group) => [group.unit, group.items.length]), [['dollars', 1], ['rupees', 1]])
+})
+
+test('a name in a group of one accounting standard does not repeat it', () => {
+  assert.equal(figures.plainName({ item: 'Overseas peer: EPAM, US GAAP', standard: 'US GAAP' }, {}), 'Overseas peer: EPAM')
+  assert.equal(figures.plainName({ item: 'HSD' }, ppac.items), 'Diesel (HSD)')
+})
+
+test('a company page opens on what the feed shows first, with its measures in the order of its tables', () => {
+  const rows = [['Accenture', 'Earnings'], ['Infosys', 'Earnings'], ['Infosys', 'Revenue']].map(([company, measure]) => ({ company, measure, item: `${company}, IFRS`, value: 1, unit: 'x', period: '2025-26', period_type: 'financial year' }))
+  const sec = { start: { item: 'Infosys, IFRS', kind: 'financial year' }, tables: { revenue: 'Revenue', eps: 'Earnings' }, companies: { Accenture: { symbol: 'ACN' } } }
+  const opened = (picks, symbol = '') => { const { company, measures, measure } = figures.companyOf(rows, picks, symbol, sec); return [company, measures, measure] }
+  assert.deepEqual(opened({}), ['Infosys', ['Revenue', 'Earnings'], 'Revenue'])
+  assert.deepEqual(opened({}, 'ACN'), ['Accenture', ['Earnings'], 'Earnings'])
+  assert.deepEqual(opened({ company: 'Accenture', measure: 'Revenue' }), ['Accenture', ['Earnings'], 'Earnings'])
+  assert.equal(figures.companyOf(rows, {}, '', { tables: {}, companies: {} }).company, 'Accenture')
+})
+
+test('an axis reaches below zero when there is a loss', () => {
+  const [low, high] = logic.axisRange([-30, 50], true)
+  assert.ok(low <= -30 && high >= 50)
+  assert.deepEqual(logic.axisRange([0, 50], true), [0, 60])
 })
 
 // ---- The list of feeds ----

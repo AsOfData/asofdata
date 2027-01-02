@@ -1,5 +1,7 @@
 {
   "workbench": "tables",
+  "item_word": "Company",
+  "lists_all_units": true,
   "name": "SEC filings",
   "category": "Company filings",
   "source": "US Securities and Exchange Commission filings",

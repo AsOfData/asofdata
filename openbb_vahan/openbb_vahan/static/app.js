@@ -5,7 +5,8 @@ import { feed, follow } from './feed.js'
 import { fromAddress, toAddress } from './figures.js'
 import { dayName, feedName, feedOrder, monthName, number, percent, PERIODS, runAt, runStatus, searchFeeds, shownFeeds, shortDay, shortMonth, signed, time, YEAR } from './logic.js'
 import { change, checkBadge, choices, empty, get, heading, note, options, panel, proof, table, tile } from './pieces.js'
-import { drawAllChanges, drawFilings, drawSaid, drawTables, loadTables, NOTHING_PICKED, tableTools } from './tables.js'
+import { companyTools, drawCompanyPage, loadCompany } from './company.js'
+import { drawAllChanges, drawSaid, drawTables, loadTables, NOTHING_PICKED, tableTools } from './tables.js'
 
 // Every feed has the same views. `mix` and `said` are there only for feeds that have what they show.
 const VIEWS = { feeds: 'Feeds', desk: 'Workbench', company: 'Company', changes: 'What changed', mix: 'Market mix', said: 'Promises and statements', health: 'Data health' }
@@ -20,7 +21,7 @@ const $ = (id) => document.getElementById(id)
 const state = {
   feeds: [], words: '', category: '', runs: [], at: 0, view: 'desk', sector: '', symbol: '', month: null, mix: '', since: 0, playing: null, speed: 1,
   month_picked: '', versus: null, picks: { ...NOTHING_PICKED },
-  desk: { sort: 'value', metric: 'value', mix: 'fuel', moves: 'pace', shift: 'share_gained', period: '1', wide: '', help: false },
+  desk: { sort: 'value', metric: 'value', mix: 'fuel', moves: 'pace', shift: 'share_gained', period: '1', wide: '', help: false, look: 'year', seen: 'new', order: 'value' },
 }
 let drawing = 0
 
@@ -33,6 +34,7 @@ const store = {
   },
 }
 const starred = new Set(store.read('starred', []))
+const starredItems = new Set(store.read('starred-items', [])) // those of a feed of many tables
 let saved = store.read('views', []) // [{ name, address }], newest first
 
 const asOf = () => state.runs[state.at].as_of
@@ -217,8 +219,16 @@ const MONTHS = {
 
 const pick = (next) => go({ picks: { ...state.picks, ...next } })
 const TABLES = {
-  desk: async (view) => drawTables(view, { ...state.desk, onwide: set('wide'), onpick: pick }),
-  company: (view) => drawFilings(view, state.picks, state.symbol, pick),
+  desk: async (view) => drawTables(view, {
+    ...state.desk, picks: state.picks, starred: starredItems, onpick: pick, onwide: set('wide'), onlook: set('look'), onshift: set('shift'), onseen: set('seen'), onorder: set('order'),
+    onopen: !feed.beside_title && ((company) => { window.scrollTo(0, 0); return go({ view: 'company', picks: { ...state.picks, company, filed: '', filed_period: '' } }) }),
+    onstar: (id) => {
+      if (!starredItems.delete(id)) starredItems.add(id)
+      store.write('starred-items', [...starredItems])
+      return pick({ show: starredItems.size ? state.picks.show : '' })
+    },
+  }),
+  company: async (view) => drawCompanyPage(view, { onpick: pick, alsoIn }),
   changes: drawAllChanges,
   said: drawSaid,
 }
@@ -228,13 +238,16 @@ const TABLES = {
 const KINDS = {
   months: { load: () => get('overview', { as_of: asOf() }), tools: monthTools, views: MONTHS },
   tables: {
-    load: () => loadTables(state.picks, state.view, isLatest() ? {} : { as_of: asOf() }, asOf()),
-    tools: (view) => tableTools(view, { onpick: pick, stepper }), views: TABLES,
+    load: () => {
+      const asked = isLatest() ? {} : { as_of: asOf() }
+      return state.view === 'company' ? loadCompany(state.picks, state.symbol, asked, asOf()) : loadTables(state.picks, state.view, asked, asOf(), state.runs[state.at - 1]?.as_of)
+    },
+    tools: (view) => (state.view === 'company' ? companyTools(view, pick) : tableTools(view, state.picks, { onpick: pick, stepper, starred: starredItems })), views: TABLES,
   },
 }
 const SAME_FOR_ALL = { feeds: async () => drawFeeds(), health: async () => drawHealth() }
 const kindOf = () => KINDS[feed.workbench ?? 'months']
-const hasView = (id) => id in SAME_FOR_ALL || (id in kindOf().views && (id !== 'mix' || Object.keys(feed.breakdowns).length > 0))
+const hasView = (id) => id in SAME_FOR_ALL || (id in kindOf().views && (id !== 'mix' || Object.keys(feed.breakdowns).length > 0) && (id !== 'said' || feed.said))
 
 // ---- Frame --------------------------------------------------------------------------------------
 
@@ -394,7 +407,7 @@ function shortcut(event) {
   const click = (label) => document.querySelector(`#tools [aria-label="${label}"]`)?.click()
   const keys = {
     ArrowLeft: () => click('Earlier'), ArrowRight: () => click('Later'), 1: () => set('period')('1'), 3: () => set('period')('3'), f: () => set('period')('fy'),
-    '/': () => ($('company') ?? $('item'))?.focus(), h: () => $('help').click(), r: play, Escape: () => go({ symbol: '', versus: null, picks: { ...state.picks, item: '', period: '' } }),
+    '/': () => ($('company') ?? $('item'))?.focus(), h: () => $('help').click(), r: play, Escape: () => go({ symbol: '', versus: null, picks: { ...state.picks, item: '', period: '', versus: '' } }),
   }
   if (!Object.hasOwn(keys, event.key)) return
   event.preventDefault()

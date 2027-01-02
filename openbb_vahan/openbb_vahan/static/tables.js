@@ -1,43 +1,59 @@
-import { lineChart, rankedBars } from './charts.js'
-import { boxes, cell } from './desk.js'
+import { growthBars, growthStrip, heatmap, lineChart, marketMap, rankedBars, sparkline } from './charts.js'
+import { boxes, cell, twoYears } from './desk.js'
 import { h } from './dom.js'
 import { feed } from './feed.js'
-import { alike, exact, headlineName, headlinePick, isOver, itemName, kindsOf, lineOf, periodName, pickedOf, promiseStatus, ranking, standingOf, tableOf, wantedOf } from './figures.js'
-import { dayName, shortDay } from './logic.js'
+import {
+  alike, columnsOf, comparedOf, everyoneOf, exact, growthIn, headlineName, headlinePick, isOver, itemName, itemsOf, kindsOf, lineOf, listedOf, monthsOf, periodName, pickedOf, plainName,
+  promiseStatus, shortPeriod, standingOf, standoutsOf, tableOf, totalOf, wantedOf,
+} from './figures.js'
+import { dayName, growthByMonth, percent, points, shortDay, signed, YEAR } from './logic.js'
 import { change, choices, empty, get, heading, note, panel, table } from './pieces.js'
 
-// The Workbench for a feed of many tables: each has its own unit, and nothing is added across them.
-// Every word about the data itself comes from the feed, so any such feed can be shown here.
-const MOST_BARS = 15
-export const NOTHING_PICKED = { dataset: '', unit: '', kind: '', item: '', period: '', company: '', measure: '', filed: '', filed_kind: '' }
+// The Workbench for a feed of many tables, in the same layout as the one for vehicle registrations. Each table has its own
+// unit, and nothing is added across them. Every word about the data itself comes from the feed, so any such feed can be shown here.
+const MOST_ROWS = 15 // in a map or a grid
+const MOST_NOTES = 9
+const MOST_PARTS = 4 // lines in the chart of what makes up the total
+const MOST_STRIP = 24 // growth bars that fit under the main chart
+export const WATCHED = '★'
+export const NOTHING_PICKED = {
+  dataset: '', unit: '', kind: '', item: '', period: '', versus: '', show: '', company: '', measure: '', filed: '', filed_kind: '', filed_period: '',
+}
 
 const HELP = {
-  main: 'Every figure we hold of the item you picked, as the source printed it. A gap is a missing period. Click the chart to pick a period.',
-  snap: 'The figure for the period you picked, against earlier ones. “First seen” is the day we collected it. “Known on” can be earlier, if an old report carries its own date.',
-  rank: 'The items of this table in the period you picked, biggest first. Totals are left out, because they would count the others twice. Click one to follow it.',
+  main: 'The item you picked, as the source printed it. For months, the bright line is the picked year and the grey line the year before; “All we hold” shows every period. A gap is a missing period. Click the chart to pick one. Bars show growth on the same period last year.',
+  snap: 'The figure for the period you picked, against earlier ones. “First seen” is the day we collected it. “Known on” can be earlier, if the source gives its own date.',
+  mix: 'What the total is made of. Shown only if the parts add up to the total the source printed. “On year” is the change in share, in percentage points.',
+  map: 'A bigger box means a bigger number. Green grew on last year, red fell, and stronger colour means a bigger move. Click a box to follow that one.',
+  heat: 'Each row is an item and each column a period. Read along a row for a trend. Click a cell to pick that item and period. Blank means last year is not held.',
+  stand: 'Items that broke their own pattern in this period. The rules are fixed: a first rise or fall after 4 or more the other way, 4 or more falls in a row, or the highest or lowest of all the periods we hold.',
+  shift: '“Share gained” shows who became a bigger part of the total than last year. “Drove growth” splits the growth of the total, so the bars add up to it. Without a real total, it shows each one’s own growth on last year.',
+  moves: 'What the latest collection brought for this table: figures we did not have, and figures the source changed.',
+  list: 'Click a name to follow it, or a column to sort. The star adds it to your watchlist. Each group has its own unit and accounting standard, so compare only inside a group.',
   every: 'Each period with the value we hold now, and the one before it if the source changed it.',
   firms: 'The same period, added up for each company.',
   revised: 'Past figures of this table that the source later changed, newest first. A model tested on today’s numbers would see them too early.',
 }
 const KEYS = 'Keys: ← → change the period. / picks an item, R replays, H hides this help, Esc goes back to the total.'
 
-const td = (...content) => h('td', {}, ...content)
-const num = (value) => h('td', { class: 'num' }, exact(value))
+export const td = (...content) => h('td', {}, ...content)
+export const num = (value) => h('td', { class: 'num' }, exact(value))
 const named = (item) => itemName(item, feed.items)
-const same = (names, name = (text) => text) => Object.fromEntries(names.map((text) => [text, name(text)]))
-const unique = (rows, key) => [...new Set(rows.map((row) => row[key]))]
-const oneOf = (picked, all) => (Object.hasOwn(all, picked) ? picked : Object.keys(all)[0])
+const plain = (row) => plainName(row, feed.items)
+export const same = (names, name = (text) => text) => Object.fromEntries(names.map((text) => [text, name(text)]))
+export const unique = (rows, key) => [...new Set(rows.map((row) => row[key]))]
 // What a number was before, if the source changed it.
-const earlier = (row) => [num(row.version > 1 ? row.previous_value : null), num(row.version > 1 ? row.difference : null)]
-const review = (status) => (status === 'needs review' ? h('span', { class: 'badge warn', title: 'Read from a scanned page. Nobody has checked it yet.' }, '! needs review') : status ?? '–')
-const field = (label, ...content) => h('div', { class: 'field' }, h('small', {}, label), ...content)
-const select = (label, all, picked, onpick, id) => field(label, h('select', { id, 'aria-label': label, onchange: (event) => onpick(event.target.value) },
+export const earlier = (row) => [num(row.version > 1 ? row.previous_value : null), num(row.version > 1 ? row.difference : null)]
+export const review = (status) => (status === 'needs review' ? h('span', { class: 'badge warn', title: 'Read from a scanned page. Nobody has checked it yet.' }, '! needs review') : status ?? '–')
+export const field = (label, ...content) => h('div', { class: 'field' }, h('small', {}, label), ...content)
+export const select = (label, all, picked, onpick, id) => field(label, h('select', { id, 'aria-label': label, onchange: (event) => onpick(event.target.value) },
   Object.entries(all).map(([value, text]) => h('option', { value, selected: value === picked }, text))))
 
-function chart(rows, label, more = {}) {
+// Every period we hold of one item.
+export function chart(rows, label, more = {}) {
   const { periods, values } = lineOf(rows)
   return lineChart({
-    labels: periods.map((period) => periodName(period, rows[0].period_type)), series: [{ name: label, color: 'var(--accent)', values, area: !more.level }],
+    labels: periods.map((period) => periodName(period, rows[0].period_type)), series: [{ name: label, color: 'var(--accent)', values, area: !values.some((value) => value < 0) }],
     exact, label, room: periods[0].includes(' to ') ? 120 : 72, height: more.height, picked: more.period ? [periods.indexOf(more.period)] : [],
     onpick: more.onperiod && ((i) => values[i] != null && more.onperiod(periods[i])),
   })
@@ -46,26 +62,35 @@ function chart(rows, label, more = {}) {
 // ---- What is picked -----------------------------------------------------------------------------
 
 // The feed's tables, and the one on show if the view needs it. asked: only while replaying, so the latest is always the latest.
-export async function loadTables(picks, view, asked, now) {
+// since: the collection before, if there is one.
+export async function loadTables(picks, view, asked, now, since) {
   const overview = await get('tables', asked)
   if (view !== 'desk' || !overview.datasets.length) return { ...overview, asked, now }
   const { dataset, unit } = tableOf(overview.datasets, picks)
-  const [figures, changes] = await Promise.all([get('figures', { dataset: dataset.id, unit, ...asked }), get('changes', { dataset: dataset.id, ...asked })])
-  return { ...overview, asked, now, dataset, unit, figures, changes, ...pickedOf(figures.rows, wantedOf(picks, feed.start), now) }
+  const figuresIn = (of) => get('figures', { dataset: dataset.id, unit: of, ...asked, ...(since && { since }) })
+  const others = feed.lists_all_units ? dataset.units.filter((other) => other !== unit && !other.includes('(')) : [] // not a company's own conversion
+  const [figures, changes, ...more] = await Promise.all([figuresIn(unit), get('changes', { dataset: dataset.id, ...asked }), ...others.map(figuresIn)])
+  return { ...overview, asked, now, since, dataset, unit, figures, changes, more, ...pickedOf(figures.rows, wantedOf(picks, feed.start), now) }
 }
 
-export function tableTools(view, { onpick, stepper }) {
+const starId = (item) => `${feed.id}: ${item}`
+
+export function tableTools(view, picks, { onpick, stepper, starred }) {
   if (!view.figures) return []
   const { datasets, dataset, unit, figures, kind, item, period } = view
   const kinds = kindsOf(figures.rows)
   const rows = figures.rows.filter((row) => row.period_type === kind)
   const periods = rows.filter((row) => row.item === item).map((row) => row.period).sort()
+  const others = unique(alike(rows, item), 'item').filter((name) => name !== item).sort()
+  const watching = unique(figures.rows, 'item').some((name) => starred.has(starId(name)))
   return [
-    select('Table', Object.fromEntries(datasets.map((d) => [d.id, d.title])), dataset.id, (id) => onpick({ dataset: id, unit: '', kind: '', item: '', period: '' })),
-    dataset.units.length > 1 && select('Unit', same(dataset.units), unit, (next) => onpick({ unit: next, kind: '', item: '', period: '' })),
+    select('Table', Object.fromEntries(datasets.map((d) => [d.id, d.title])), dataset.id, (id) => onpick({ dataset: id, unit: '', kind: '', item: '', period: '', versus: '', show: '' })),
+    dataset.units.length > 1 && select('Unit', same(dataset.units), unit, (next) => onpick({ unit: next, kind: '', item: '', period: '', versus: '', show: '' })),
     Object.keys(kinds).length > 1 && field('By', choices(kinds, kind, (next) => onpick({ kind: next, period: '' }))),
-    select('Item', same(unique(rows, 'item').sort(), named), item, (next) => onpick({ item: next }), 'item'),
+    select(feed.item_word ?? 'Item', same(unique(rows, 'item').sort(), named), item, (next) => onpick({ item: next, versus: '' }), 'item'),
     field('Period', ...stepper(periods, period, (name) => periodName(name, kind), (next) => onpick({ period: next }))),
+    others.length > 0 && select('Compare with', { '': 'Nothing', ...same(others, named) }, others.includes(picks.versus) ? picks.versus : '', (next) => onpick({ versus: next })),
+    watching && field('Show', choices({ '': 'All', [WATCHED]: `${WATCHED} Watchlist` }, picks.show, (next) => onpick({ show: next }))),
   ]
 }
 
@@ -76,7 +101,73 @@ function headlineBar({ headlines }, onpick) {
     `${headlineName(line)}: ${exact(line.value)} ${line.unit} `, change(line.on_year), line.on_year != null && ' on last year')))
 }
 
-function snapshot(box, view, mine, now) {
+function compareChart(mine, other, kind) {
+  const { periods, lines } = comparedOf(mine, other)
+  if (!periods.length) return empty('These two have no periods in common that can be compared.')
+  return [lineChart({
+    labels: periods.map((period) => periodName(period, kind)), height: 300, room: 72, label: 'Two items compared', fromZero: !lines.flat().some((value) => value < 0), exact: (value) => value.toFixed(1),
+    series: [[mine, 'var(--accent)'], [other, 'var(--series-2)']].map(([rows, color], i) => ({ name: plain(rows[0]), color, values: lines[i] })),
+  }), note(`Both start at 100 in ${periodName(periods[0], kind)}, so you compare how they moved, not their size.`)]
+}
+
+// Two years of months, one above the other, as for vehicles.
+function yearChart({ item, kind, period, now }, mine, onpick) {
+  const months = monthsOf(mine, period, now)
+  const year = period.slice(0, 4)
+  const names = YEAR.map((_, i) => `${year}-${String(i + 1).padStart(2, '0')}`)
+  return [lineChart({
+    labels: YEAR, series: twoYears(months, (m) => m.value), height: 232, label: `${item} by month`, exact, picked: [names.indexOf(period)],
+    onpick: (i) => mine.some((row) => row.period === names[i] && row.value != null) && onpick({ period: names[i] }),
+  }), h('div', { class: 'strip-label' }, `Growth on last year, ${periodName(period, kind).slice(-4)}`), growthStrip(YEAR, growthByMonth(months))]
+}
+
+function longChart({ kind, period }, mine, onpick) {
+  const { periods } = lineOf(mine)
+  const grown = growthIn(mine, periods)
+  return [chart(mine, named(mine[0].item), { height: 232, period, onperiod: (next) => onpick({ period: next }) }),
+    periods.length > 1 && periods.length <= MOST_STRIP && grown.some((value) => value != null)
+      && [h('div', { class: 'strip-label' }, 'Growth on last year'), growthStrip(periods.map((name) => periodName(name, kind)), grown)]]
+}
+
+function shareChart(rows, mine, { period, kind }, onpick) {
+  const { periods } = lineOf(mine)
+  const shares = periods.map((name) => {
+    const [total, own] = [totalOf(rows, name), mine.find((row) => row.period === name)]
+    return total && own?.value != null ? own.value / total.value : null
+  })
+  return lineChart({
+    labels: periods.map((name) => periodName(name, kind)), height: 300, room: 72, label: 'Share of the total', format: (v) => percent(v), exact: (v) => percent(v, 2), picked: [periods.indexOf(period)],
+    series: [{ name: 'Share of the total', color: 'var(--accent)', values: shares, area: true }], onpick: (i) => shares[i] != null && onpick({ period: periods[i] }),
+  })
+}
+
+function mainPanel(box, view, { rows, mine, own, now }, actions) {
+  const { item, kind, period, unit, figures } = view
+  const { picks, onpick, onopen, look, onlook } = actions
+  const other = rows.filter((row) => row.item === picks.versus && row.item !== item)
+  const looks = { ...(kind === 'month' && { year: 'This year and last' }), all: 'All we hold', ...(own?.share != null && { share: 'Share of total' }) }
+  const shown = Object.hasOwn(looks, look) ? look : Object.keys(looks)[0]
+  const share = shown === 'share' && !other.length
+  const draw = { year: () => yearChart(view, mine, onpick), all: () => longChart(view, mine, onpick), share: () => shareChart(rows, mine, view, onpick) }[shown]
+  return box(h('span', {}, named(item), ' ', h('small', {}, `${figures.title} · ${unit}`)), 'main', [
+    onopen && now.row.company && h('button', { type: 'button', class: 'linkish', onclick: () => onopen(now.row.company) }, 'Full page →'),
+    picks.item && h('button', { type: 'button', class: 'linkish', 'aria-label': 'Clear the item', onclick: () => onpick({ item: '', versus: '' }) }, '✕'),
+    !other.length && Object.keys(looks).length > 1 && choices(looks, shown, onlook),
+  ],
+  h('div', { class: 'quote' }, h('strong', {}, share ? percent(own.share, 2) : exact(now.value)), h('span', { class: 'sub' }, share ? periodName(period, kind) : `${unit}, ${periodName(period, kind)}`),
+    h('dl', {}, h('dt', {}, 'On last year'), h('dd', {}, share ? points(own.share_gained, 2) : change(now.on_year)),
+      !share && [h('dt', {}, 'On the one before'), h('dd', {}, change(now.on_previous))])),
+  other.length ? compareChart(mine, other, kind) : draw(),
+  unit.includes('as printed') && note('From the source’s old reports, which print fewer digits.'))
+}
+
+function partBar(part) {
+  const bar = h('div', { class: 'part-bar' }, h('i'))
+  bar.firstChild.style.width = `${part * 100}%`
+  return bar
+}
+
+function snapshotPanel(box, view, { mine, own, now }) {
   const { kind, period, unit } = view
   const best = mine.filter((row) => row.value != null).reduce((top, row) => (top && top.value >= row.value ? top : row), null)
   const { row } = now
@@ -85,96 +176,163 @@ function snapshot(box, view, mine, now) {
     h('div', { class: 'cells' },
       cell('Figure', exact(now.value), unit),
       running ? cell(`${periodName(running.period, kind)} so far`, exact(running.value), 'not over yet') : cell('Status', review(row.status), 'as the source says'),
-      cell('On last year', change(now.on_year), now.on_year == null ? 'not held' : 'same period'),
+      cell('On last year', change(now.on_year), now.before == null ? 'not held' : `was ${exact(now.before)}`),
       cell('On the one before', change(now.on_previous), now.on_previous == null ? 'not held' : 'the period before'),
       cell('Highest we hold', exact(best?.value), best ? periodName(best.period, kind) : ''),
       cell('Before the source changed it', exact(row.version > 1 ? row.previous_value : null), row.version > 1 ? `now ${exact(row.value)}` : 'never changed'),
       cell('First seen', shortDay(row.first_seen), dayName(row.first_seen).slice(-4)),
-      cell('Known on', shortDay(row.known_on), row.known_from)))
+      cell('Known on', shortDay(row.known_on), row.known_from)),
+    own?.share != null && h('div', { class: 'part' }, h('span', {}, 'This one', h('b', {}, percent(own.share))), h('span', {}, h('b', {}, percent(1 - own.share)), 'Rest of the total'), partBar(own.share)))
 }
 
-const bars = (rows, name, onclick) => rankedBars(rows.map((row) => ({ name: name(row), value: row.value, text: exact(row.value), title: `${name(row)}: ${exact(row.value)}`, onclick: onclick && (() => onclick(row)) })))
+// What the total is made of, over time. Only for a table whose parts add up to the source's own total.
+function mixPanel(box, { kind, period }, { rows, items }, onpick) {
+  const periods = lineOf(rows.filter((row) => row.period <= period)).periods.slice(-MOST_STRIP)
+  const totals = periods.map((name) => totalOf(rows, name))
+  const top = items.slice(0, MOST_PARTS)
+  const value = (item, name) => rows.find((row) => row.item === item && row.period === name)?.value
+  const rest = items.slice(MOST_PARTS)
+  const restOf = (key) => (rest.every((row) => row[key] != null) ? rest.reduce((all, row) => all + row[key], 0) : null)
+  const color = (i) => `var(--series-${i + 1})`
+  const line = (name, share, gained, paint) => [h('span', {}, h('i', { color: paint }), name), h('b', {}, percent(share)), h('span', { class: 'sub' }, points(gained))]
+  return box('What makes up the total', 'mix', h('span', { class: 'sub' }, periodName(period, kind)),
+    lineChart({
+      labels: periods.map((name) => periodName(name, kind)), height: 190, room: 72, label: 'Share of the total by period', named: false, format: (v) => percent(v, 0), exact: (v) => percent(v),
+      series: top.map((row, i) => ({ name: plain(row), color: color(i), values: totals.map((total, at) => (total && value(row.item, periods[at]) != null ? value(row.item, periods[at]) / total.value : null)) })),
+    }),
+    h('div', { class: 'families' }, h('small', {}, periodName(period, kind)), h('small', {}, 'Share'), h('small', {}, 'On year'),
+      top.map((row, i) => line(h('button', { type: 'button', class: 'linkish', onclick: () => onpick({ item: row.item }) }, plain(row)), row.share, row.share_gained, color(i))),
+      rest.length > 0 && line(`${rest.length} others`, restOf('share'), restOf('share_gained'), 'var(--last-year)')))
+}
 
-function rankPanel(box, { figures, kind, period, unit, item }, onpick) {
-  const ranked = ranking(alike(figures.rows, item).filter((row) => row.period_type === kind), period)
-  return box('Biggest first', 'rank', h('span', { class: 'sub' }, `${periodName(period, kind)}, ${unit}`), ranked
-    ? [bars(ranked.rows.slice(0, MOST_BARS), (row) => named(row.item), (row) => onpick({ item: row.item })), ranked.rows.length > MOST_BARS && note(`The ${MOST_BARS} largest of ${ranked.rows.length}.`)]
-    : empty('No figures to rank for this period.'))
+// Says why a panel holds one thing only, so that it does not look broken.
+const alone = (items) => items.length === 1 && note(`Nothing else shown here has the same ${items[0].standard ? 'period, unit and accounting standard' : 'period and unit'}, so there is nothing to set beside ${plain(items[0])}. Pick another in the list below.`)
+
+function mapPanel(box, { kind, period, item, figures, unit }, items, onpick) {
+  const below = items.filter((row) => row.value <= 0)
+  const drawn = items.length > 1 ? items.filter((row) => row.value > 0) : [] // one box alone says nothing
+  const title = figures.title.split(',')[0]
+  return box('Market map', 'map', h('span', { class: 'sub' }, `${periodName(period, kind)} · size: ${title[0].toLowerCase()}${title.slice(1)} · colour: growth`), drawn.length
+    ? marketMap(drawn.map((row) => ({ name: row.item, label: plain(row), value: row.value, growth: row.on_year, text: signed(row.on_year), title: `${plain(row)}: ${exact(row.value)} ${unit}`, picked: row.item === item })), (next) => onpick({ item: next }))
+    : items.length !== 1 && empty('No figures above zero for this period.'), alone(items),
+  below.length > 0 && note(`Zero or below, so without a box: ${below.map((row) => `${plain(row)} ${exact(row.value)}`).join(', ')}.`))
+}
+
+function heatPanel(box, { kind, period, item }, rows, items, onpick) {
+  const periods = columnsOf(rows, period)
+  const shown = items.slice(0, MOST_ROWS).map((row) => ({ name: row.item, label: plain(row), title: row.item, values: growthIn(rows.filter((r) => r.item === row.item), periods) }))
+  const side = h('span', { class: 'sub' }, kind === 'month' ? `${period.slice(0, 4)}, %` : '%')
+  return box('Growth on last year, period by period', 'heat', side, kind === 'date' ? empty('These are counts on a day, which do not fall on the same day each year.') : [
+    heatmap(periods.map((name) => shortPeriod(name, kind)), shown, {
+      symbol: item, picked: [periods.indexOf(period)], onpick: (next) => onpick({ item: next }), oncell: (next, i) => onpick({ item: next, period: periods[i] }),
+    }), items.length > MOST_ROWS && note(`The ${MOST_ROWS} largest of ${items.length}.`)])
+}
+
+function standoutsPanel(box, { kind, period }, rows, items, onpick) {
+  const shown = new Map(items.map((row) => [row.item, row]))
+  const found = standoutsOf(rows, period, exact).filter((one) => shown.has(one.item))
+  return box('Worth a look', 'stand', h('span', { class: 'sub' }, periodName(period, kind)), found.length ? [
+    h('div', { class: 'stands' }, found.slice(0, MOST_NOTES).map((one) => h('button', { type: 'button', onclick: () => onpick({ item: one.item }) },
+      h('i', { class: one.good ? 'up' : 'down' }, one.good ? '▲' : '▼'), h('b', {}, plain(shown.get(one.item))), h('span', {}, one.text)))),
+    found.length > MOST_NOTES && note(`${found.length - MOST_NOTES} more not shown.`),
+  ] : empty('Nothing broke its own pattern.'))
+}
+
+function shiftPanel(box, { kind, period }, rows, items, total, { shift, onshift, onpick }) {
+  const name = periodName(period, kind)
+  const bars = (key, text) => items.filter((row) => row[key] != null).sort((a, b) => b[key] - a[key])
+    .map((row) => ({ name: plain(row), value: row[key], text: text(row[key]), title: `${plain(row)}: ${exact(row.value)}`, onclick: () => onpick({ item: row.item }) }))
+  const most = (rows) => (rows.length > MOST_ROWS ? [...rows.slice(0, 8), ...rows.slice(-7)] : rows)
+  const few = (rows) => rows.length > MOST_ROWS && note(`The 8 highest and 7 lowest of ${rows.length}.`)
+  if (!total) {
+    const own = bars('on_year', (value) => signed(value))
+    return box('Who is growing', 'shift', h('span', { class: 'sub' }, name), own.length ? [growthBars(most(own)), few(own), alone(items), note('Each one’s own growth on last year. There is no total to take a share of.')] : empty('Last year is not held for this period.'))
+  }
+  const side = choices({ share_gained: 'Share gained', contribution: 'Drove growth' }, shift, onshift)
+  const shown = bars(shift, (value) => points(value, 2))
+  const grown = standingOf(rows.filter((row) => row.item === total.item), period).on_year
+  const rest = shift === 'contribution' && grown != null ? grown - shown.reduce((sum, row) => sum + row.value, 0) : 0
+  const others = Math.abs(rest) > 0.00005 ? [{ name: 'Everyone else', value: rest, text: points(rest, 2), title: 'Everything not listed here' }] : []
+  return box('Who is winning', 'shift', side, shown.length ? [growthBars([...most(shown), ...others]), few(shown), note(shift === 'contribution'
+    ? `The total changed ${signed(grown)} in ${name}. The bars of all items add up to that.` : `Change in share of the total, ${name} against last year.`)]
+    : empty('Last year is not held for this period.'))
+}
+
+function movesPanel(box, { since, figures }, { seen, onseen, onpick }) {
+  const side = choices({ new: 'New figures', changed: 'Changed figures' }, seen, onseen)
+  const make = (...content) => box('Since the last collection', 'moves', side, ...content)
+  if (!since) return make(empty('Needs an earlier collection to compare with. Each daily run adds one.'))
+  const rows = figures.moved.filter((row) => (row.version > 1) === (seen === 'changed'))
+  const pick = (row) => () => onpick({ item: row.item, kind: row.period_type, period: row.period, versus: '' })
+  const sign = (row) => (seen === 'new' ? ['', '•'] : row.difference > 0 ? ['up', '▲'] : ['down', '▼'])
+  return make(rows.length ? h('div', { class: 'stands' }, rows.slice(0, MOST_NOTES).map((row) => h('button', { type: 'button', onclick: pick(row) },
+    h('i', { class: sign(row)[0] }, sign(row)[1]), h('b', {}, plain(row)),
+    h('span', {}, `${periodName(row.period, row.period_type)}: ${seen === 'changed' ? `${exact(row.previous_value)} → ` : ''}${exact(row.value)}`)))) : empty(seen === 'new' ? 'No new figures in this table.' : 'Nothing in this table was changed.'),
+  rows.length > MOST_NOTES && note(`${rows.length - MOST_NOTES} more not shown.`), note(`Since ${dayName(since)}.`))
+}
+
+function listPanel(box, view, items, { order, onorder, onpick, starred, onstar }, keep) {
+  const { kind, period, item, unit, figures, more } = view
+  const own = { standard: items[0]?.standard, unit, items: items.map((row) => ({ ...row, period, period_type: kind })) }
+  const tables = [{ unit, rows: figures.rows }, ...more.map((other) => ({ unit: other.unit, rows: other.rows }))]
+  const groups = feed.lists_all_units ? listedOf(own, everyoneOf(tables, kind, period, view.now)) : [own]
+  const kept = groups.map((group) => ({ ...group, items: group.items.filter(keep) })).filter((group) => group.items.length)
+  const shares = items.some((row) => row.share != null)
+  const sorts = { item: [feed.item_word ?? 'Item', ''], value: ['Figure', 'num'], on_year: ['On last year', 'num'], on_previous: ['On the one before', 'num'], ...(shares && { share: ['Share', 'num'], share_gained: ['Share gained', 'num'] }) }
+  const by = Object.hasOwn(sorts, order) ? order : 'value'
+  const sorted = (rows) => (by === 'item' ? [...rows].sort((a, b) => a.item.localeCompare(b.item)) : by === 'value' ? rows : [...rows].sort((a, b) => (b[by] ?? -Infinity) - (a[by] ?? -Infinity)))
+  const head = Object.entries(sorts).map(([id, [label, type]]) => [h('button', { type: 'button', onclick: () => onorder(id) }, label + (by === id ? ' ↓' : '')), type])
+  const star = (row) => h('button', {
+    type: 'button', class: 'star', 'aria-pressed': String(starred.has(starId(row.item))), 'aria-label': `Watch ${row.item}`, onclick: (event) => { event.stopPropagation(); onstar(starId(row.item)) },
+  }, starred.has(starId(row.item)) ? '★' : '☆')
+  const columns = [['', ''], ...head, ['Period', ''], ['Trend', ''], ['', '']]
+  const line = (group) => (row) => h('tr', { class: `link ${row.item === item && group.unit === unit ? 'picked' : ''}`, onclick: () => onpick({ unit: group.unit, item: row.item, kind: row.period_type, period: row.period, versus: '' }) },
+    td(star(row)), td(h('button', { type: 'button', class: 'linkish' }, plain(row)), ' ', h('span', { class: 'sub' }, feed.companies[row.company]?.name)), num(row.value), h('td', { class: 'num' }, change(row.on_year)), h('td', { class: 'num' }, change(row.on_previous)),
+    shares && [h('td', { class: 'num' }, percent(row.share, 2)), h('td', { class: 'num' }, points(row.share_gained, 2))],
+    td(periodName(row.period, row.period_type)), td(sparkline(row.trend)), td(row.status === 'needs review' && review(row.status)))
+  const title = (group) => h('tr', { class: 'group' }, h('td', { colspan: columns.length }, [group.standard, group.unit].filter(Boolean).join(' · ')))
+  return box(feed.item_word ? 'Companies' : 'Items', 'list', h('span', { class: 'sub' }, `${kept.reduce((count, group) => count + group.items.length, 0)} listed · click one to follow it`),
+    kept.length ? table(columns, kept.flatMap((group) => [groups.length > 1 && title(group), ...sorted(group.items).map(line(group))].filter(Boolean))) : empty('None on your watchlist here.'))
 }
 
 function everyPanel(box, mine, { item, kind, period }, onpick) {
-  return box('Every period', 'every', h('span', { class: 'sub' }, named(item)), table([['Period', ''], ['Value', 'num'], ['Status', ''], ['First seen', ''], ['Known on', ''], ['Known from', ''], ['Earlier value', 'num'], ['Difference', 'num']],
+  return box('Every period', 'every', h('span', { class: 'sub' }, named(item)), table([['Period', ''], ['Value', 'num'], ['On last year', 'num'], ['Status', ''], ['First seen', ''], ['Known on', ''], ['Known from', ''], ['Earlier value', 'num'], ['Difference', 'num']],
     [...mine].reverse().map((row) => h('tr', { class: `link ${row.period === period ? 'picked' : ''}`, onclick: () => onpick({ period: row.period }) },
-      td(h('button', { type: 'button', class: 'linkish' }, periodName(row.period, kind))), num(row.value), td(review(row.status)), td(dayName(row.first_seen)), td(dayName(row.known_on)), td(row.known_from), earlier(row)))))
+      td(h('button', { type: 'button', class: 'linkish' }, periodName(row.period, kind))), num(row.value), h('td', { class: 'num' }, change(standingOf(mine, row.period).on_year)),
+      td(review(row.status)), td(dayName(row.first_seen)), td(dayName(row.known_on)), td(row.known_from), earlier(row)))))
 }
 
 const changeRows = (rows, withTable) => table([['Known on', ''], ...(withTable ? [['Table', '']] : []), ['Item', ''], ['Period', ''], ['Before', 'num'], ['After', 'num'], ['Difference', 'num'], ['Unit', ''], ['Known from', ''], ['First seen', '']],
   rows.map((row) => h('tr', {}, td(dayName(row.known_on)), withTable && td(row.title), td(named(row.item)), td(periodName(row.period, row.period_type)), num(row.previous_value), num(row.value), num(row.difference), td(row.unit), td(row.known_from), td(dayName(row.first_seen)))))
 
-export function drawTables(view, { onpick, onwide, wide, help }) {
+const firmBars = (rows) => rankedBars(rows.map((row) => ({ name: row.company, value: row.value, text: exact(row.value), title: `${row.company}: ${exact(row.value)}` })))
+
+export function drawTables(view, actions) {
   if (!view.figures) return [empty('Nothing had been collected by then.')]
   const { figures, item, kind, period, unit, changes } = view
-  const box = boxes({ wide, onwide, help }, HELP)
-  const mine = figures.rows.filter((row) => row.period_type === kind && row.item === item)
+  const { onpick, picks, starred } = actions
+  const box = boxes(actions, HELP)
+  const rows = alike(figures.rows, item).filter((row) => row.period_type === kind)
+  const mine = rows.filter((row) => row.item === item)
+  const keep = picks.show === WATCHED ? (row) => starred.has(starId(row.item)) : () => true
+  const all = itemsOf(rows, period)
+  const items = all.filter(keep)
+  const total = totalOf(rows, period)
   const now = standingOf(mine, period)
+  const about = { rows, mine, now, items: all, own: all.find((row) => row.item === item) }
   const firms = kind === 'month' && figures.by_company?.months[period]
   return [
     headlineBar(view, onpick),
-    help && h('p', { class: 'how' }, KEYS),
-    h('div', { class: 'desk no-mix' },
-      box(h('span', {}, named(item), ' ', h('small', {}, `${figures.title} · ${unit}`)), 'main', null,
-        h('div', { class: 'quote' }, h('strong', {}, exact(now.value)), h('span', { class: 'sub' }, `${unit}, ${periodName(period, kind)}`),
-          h('dl', {}, h('dt', {}, 'On last year'), h('dd', {}, change(now.on_year)), h('dt', {}, 'On the one before'), h('dd', {}, change(now.on_previous)))),
-        chart(mine, named(item), { height: 260, period, onperiod: (next) => onpick({ period: next }) }),
-        unit.includes('as printed') && note('From the source’s old reports, which print fewer digits.')),
-      snapshot(box, view, mine, now),
-      rankPanel(box, view, onpick),
+    actions.help && h('p', { class: 'how' }, KEYS),
+    h('div', { class: `desk many ${total ? '' : 'no-mix'}` },
+      mainPanel(box, view, about, actions), snapshotPanel(box, view, about), total && mixPanel(box, view, about, onpick),
+      mapPanel(box, view, items.slice(0, 40), onpick), heatPanel(box, view, rows, items, onpick),
+      standoutsPanel(box, view, rows, items, onpick), shiftPanel(box, view, rows, items, total, actions), movesPanel(box, view, actions),
+      listPanel(box, view, all, actions, keep),
       everyPanel(box, mine, view, onpick),
-      firms && box('By company', 'firms', h('span', { class: 'sub' }, `${periodName(period, kind)}, ${unit}`), bars(firms, (row) => row.company), note(figures.by_company.note)),
+      firms && box('By company', 'firms', h('span', { class: 'sub' }, `${periodName(period, kind)}, ${unit}`), firmBars(firms), note(figures.by_company.note)),
       box('What the source changed', `revised${firms ? '' : ' alone'}`, h('span', { class: 'sub' }, `${figures.title} · ${exact(changes.total)} changes`),
         changes.rows.length ? changeRows(changes.rows) : empty('Nothing in this table has changed yet.'))),
-  ]
-}
-
-// ---- Companies ----------------------------------------------------------------------------------
-
-function drawResults(results, picks, symbol, onpick) {
-  const companies = unique(results, 'company').sort()
-  const company = [picks.company, companies.find((code) => symbol && feed.companies[code]?.symbol === symbol), companies[0]].find((code) => companies.includes(code))
-  const own = results.filter((row) => row.company === company)
-  const measures = unique(own, 'measure')
-  const measure = measures.includes(picks.measure) ? picks.measure : measures[0]
-  const measured = own.filter((row) => row.measure === measure)
-  const items = unique(measured, 'item')
-  const item = items.includes(picks.filed) ? picks.filed : items[0]
-  const kinds = kindsOf(measured.filter((row) => row.item === item))
-  const kind = oneOf(picks.filed_kind, kinds)
-  const rows = measured.filter((row) => row.item === item && row.period_type === kind).sort((a, b) => a.period.localeCompare(b.period))
-  const units = unique(rows, 'unit') // a company can change from crore to lakh, and those must not share a line
-  return [
-    h('div', { class: 'pick' },
-      select('Company', same(companies), company, (next) => onpick({ company: next, filed: '' })), select('Measure', same(measures), measure, (next) => onpick({ measure: next, filed: '' })),
-      items.length > 1 && select('Figures of', same(items), item, (next) => onpick({ filed: next })), field('By', choices(kinds, kind, (next) => onpick({ filed_kind: next })))),
-    h('div', { class: 'split' }, units.map((unit) => {
-      const line = rows.filter((row) => row.unit === unit)
-      return line.length > 1 && panel(`${item}: ${measure}, ${unit}`, chart(line, measure))
-    })),
-    panel(`${item}: ${measure}, from the company’s filings`, table([['Period', ''], ['Value', 'num'], ['Unit', ''], ['Status', ''], ['Quarters add up', ''], ['Filed on', ''], ['First seen', ''], ['Earlier value', 'num'], ['Difference', 'num']],
-      [...rows].reverse().map((row) => h('tr', {}, td(periodName(row.period, kind)), num(row.value), td(row.unit), td(review(row.status)), td(row.quarters_add_up ?? '–'), td(dayName(row.known_on)), td(dayName(row.first_seen)), earlier(row))))),
-  ]
-}
-
-export async function drawFilings({ asked }, picks, symbol, onpick) {
-  const { results, beside_official: beside, beside_fuel_use: fuel } = await get('companies', asked)
-  const newest = (rows) => [...rows].sort((a, b) => b.period.localeCompare(a.period) || a.company.localeCompare(b.company))
-  if (!results.length) return [heading('Company', ''), empty('No company filings had been collected by then.')]
-  return [
-    heading('Company', 'What companies filed. Company-only and group figures are kept apart.'), ...drawResults(results, picks, symbol, onpick),
-    beside.length > 0 && panel(feed.beside_title, table([['Company', ''], ['Period', ''], ['Official', 'num'], ['Company’s own', 'num'], ['Difference', 'num'], ['Unit', ''], ['Status', ''], ['First seen', '']],
-      newest(beside).map((row) => h('tr', {}, td(row.company), td(periodName(row.period, row.period_type)), num(row.official), num(row.own), num(row.difference), td(row.unit), td(review(row.status)), td(dayName(row.first_seen)))))),
-    fuel.length > 0 && panel('Smaller companies beside All India fuel use', table([['Company', ''], ['Figures of', ''], ['Period', ''], ['Revenue', 'num'], ['Net profit', 'num'], ['Unit', ''], ['Status', ''], ['Product', ''], ['All India use', 'num'], ['Unit', ''], ['First seen', '']],
-      newest(fuel).map((row) => h('tr', {}, td(row.company), td(row.item), td(periodName(row.period, row.period_type)), num(row.revenue), num(row.net_profit), td(row.unit), td(review(row.status)), td(row.product), num(row.fuel_use), td(row.fuel_use_unit), td(dayName(row.first_seen))))),
-    note('Fuel use is for all of India. It is not the company’s own sales, and PPAC does not name these companies.')),
   ]
 }
 

@@ -3,7 +3,7 @@ import { h } from './dom.js'
 import { feed } from './feed.js'
 import {
   companyMonths, dailyPace, familyIn, familyShares, familyStanding, festivalNote, festivals, growthByMonth, headlines, indexed, lateChanges, measure,
-  monthName, number, percent, periodMonths, periodName, plus, shortDay, shortMonth, signed, sortCompanies, standing, standouts, time, YEAR, yearLines,
+  monthName, number, percent, periodMonths, periodName, plus, points, shortDay, shortMonth, signed, sortCompanies, standing, standouts, time, YEAR, yearLines,
 } from './logic.js'
 import { change, checkBadge, choices, empty, note, proof, table } from './pieces.js'
 
@@ -26,7 +26,6 @@ const HELP = {
 }
 
 const KEYS = 'Keys: ← → change the month. 1, 3 and F pick one month, three months or the year to date. / picks a company, R replays, H hides this help, Esc clears the company and the comparison.'
-const points = (value, digits = 1) => (value == null ? '–' : `${value > 0 ? '+' : ''}${(value * 100).toFixed(digits)} pts`)
 // Only some feeds move with a festival.
 const festival = (month, period) => (feed.festival ? festivalNote(month, period) : null)
 export const cell = (label, value, small) => h('div', { class: 'cell' }, h('small', {}, label), h('strong', {}, value), small && h('span', {}, small))

@@ -10,6 +10,8 @@ export const YEAR = MONTHS
 
 export const number = (value) => (value == null ? UNKNOWN : indian.format(value))
 export const percent = (value, digits = 1) => (value == null ? UNKNOWN : `${(value * 100).toFixed(digits)}%`)
+// A change of a share, in percentage points.
+export const points = (value, digits = 1) => (value == null ? UNKNOWN : `${value > 0 ? '+' : ''}${(value * 100).toFixed(digits)} pts`)
 export const signed = (value, digits = 1) => (value > 0 ? '+' : '') + percent(value, digits)
 
 export const shortMonth = (month) => MONTHS[Number(month.slice(5)) - 1]
@@ -37,6 +39,7 @@ export function time(iso) {
 // Lowest and highest value of an axis. Its four steps come out as short numbers when it starts at zero.
 export function axisRange(values, fromZero) {
   const high = Math.max(...values)
+  if (fromZero && Math.min(...values) < 0) return [Math.min(...values) * 1.05, Math.max(high * 1.05, 0)] // a loss stays on the chart
   if (fromZero) {
     if (high <= 0) return [0, 1]
     const size = 10 ** Math.floor(Math.log10(high))
@@ -266,13 +269,13 @@ export const festivals = (months) => Object.values(DIWALI).filter((festival) => 
 const LONG = 12 // months of history needed before a high or a low means anything
 const RUN = 4 // months in a row before a run is worth a mention
 
-function runNote(rises) {
+export function runNote(rises, periods = 'months') {
   const latest = rises.at(-1)
   const sameAs = (list, way) => list.length - 1 - list.findLastIndex((rise) => rise !== way)
   const earlier = sameAs(rises.slice(0, -1), !latest)
   if (earlier >= RUN) return { good: latest, weight: 3, text: `First ${latest ? 'rise' : 'fall'} on last year after ${earlier} ${latest ? 'falls' : 'rises'}` }
   const running = sameAs(rises, latest)
-  return !latest && running >= RUN ? { good: false, weight: 2, text: `Down on last year ${running} months running` } : null
+  return !latest && running >= RUN ? { good: false, weight: 2, text: `Down on last year ${running} ${periods} running` } : null
 }
 
 function shareNote(shares, market) {

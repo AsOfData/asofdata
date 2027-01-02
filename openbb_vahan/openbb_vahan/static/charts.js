@@ -196,13 +196,14 @@ export function growthStrip(labels, values) {
   })
 }
 
-// items: [{ name, value, growth, text, title, picked }]
+// items: [{ name, label, value, growth, text, title, picked }]. `label` is what to show, if that is not the name
 export function marketMap(items, onpick, height = 330) {
   return responsive('map-box', (width) => {
     const tiles = treemap(items, width, height).map((tile) => {
-      const roomy = tile.height > 40 && tile.width > 16 + tile.name.length * 8
+      const label = tile.label ?? tile.name
+      const roomy = tile.height > 40 && tile.width > 16 + label.length * 8
       const node = tint(h('button', { type: 'button', title: `${tile.title} (${tile.text})`, 'aria-label': `${tile.title} (${tile.text})`, class: `${roomy ? '' : 'tiny'} ${tile.picked ? 'picked' : ''}`, onclick: () => onpick(tile.name) },
-        roomy && [h('b', {}, tile.name), h('span', {}, tile.text)]), tile.growth)
+        roomy && [h('b', {}, label), h('span', {}, tile.text)]), tile.growth)
       Object.assign(node.style, { left: `${tile.x}px`, top: `${tile.y}px`, width: `${tile.width - 2}px`, height: `${tile.height - 2}px` })
       node.style.fontSize = `${Math.max(11, Math.min(20, Math.sqrt(tile.width * tile.height) / 13))}px`
       return node
@@ -213,7 +214,7 @@ export function marketMap(items, onpick, height = 330) {
   })
 }
 
-// rows: [{ name, title, values }], one value for each label. Every cell also prints its number.
+// rows: [{ name, label, title, values }], one value for each label. Every cell also prints its number.
 export function heatmap(labels, rows, { symbol, picked, onpick, oncell }) {
   const mark = (i) => (picked.includes(i) ? 'chosen' : '')
   const cells = (row) => row.values.map((value, i) => tint(h('td', {
@@ -222,5 +223,5 @@ export function heatmap(labels, rows, { symbol, picked, onpick, oncell }) {
   return h('div', { class: 'scroll', onpointerleave: () => light(null) }, h('table', { class: 'heatmap' },
     h('thead', {}, h('tr', {}, h('th', {}), labels.map((text, i) => h('th', { 'data-m': i, class: mark(i) }, text)))),
     h('tbody', {}, rows.map((row) => h('tr', { class: `link ${row.name === symbol ? 'picked' : ''}`, onclick: () => onpick(row.name) },
-      h('td', {}, h('button', { type: 'button', class: 'linkish', title: row.title }, row.name)), cells(row))))))
+      h('td', {}, h('button', { type: 'button', class: 'linkish', title: row.title }, row.label ?? row.name)), cells(row))))))
 }

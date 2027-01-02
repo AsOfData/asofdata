@@ -98,6 +98,12 @@ def _by_company(entries: list[Entry]) -> dict[str, list[Row]]:
     return months
 
 
+def _moved(entries: list[Entry], since: datetime, as_of: datetime) -> list[Row]:
+    """What we first saw between two collections, newest period first. One printed with fewer digits is not a change."""
+    came = [e for e in entries if since < datetime.fromisoformat(e["first_seen_at"]) <= as_of and not e["only_digits_differ"]]
+    return sorted(map(_shown, came), key=lambda row: row["period"], reverse=True)
+
+
 class Tables:
     """One feed of many tables, in one archive folder or in its copy on Hugging Face."""
 
@@ -168,15 +174,19 @@ class Tables:
                 rows.append(_headline(about, held[last], held.get(_year_before(last, about.get("period_type", "month")))))
         return rows
 
-    def figures(self, dataset: str, unit: str, as_of: datetime) -> Row:
-        """The latest version of every value of one table."""
-        entries = [e for e in latest_versions(self._figures(self.feed, as_of)) if e["dataset"] == dataset and e["unit"] == unit]
+    def figures(self, dataset: str, unit: str, as_of: datetime, since: datetime | None = None) -> Row:
+        """The latest version of every value of one table. since: the collection before, to also say what came after it."""
+        if since and since.tzinfo is None:
+            raise ValueError("since needs a time zone, for example 2026-12-13T20:00:00+05:30")
+        every = [e for e in self._figures(self.feed, as_of) if e["dataset"] == dataset and e["unit"] == unit]
+        entries = latest_versions(every)
         if not entries:
             raise LookupError(f"no figures called {dataset} in {unit}")
         note = self.feed.page.get("by_company", {}).get(dataset)
         return {"title": self.titles[dataset], "unit": unit,
                 "rows": sorted(map(_shown, entries), key=lambda row: (row["period"], row["item"])),
-                "by_company": {"note": note, "months": _by_company(entries)} if note else None}
+                "by_company": {"note": note, "months": _by_company(entries)} if note else None,
+                "moved": None if since is None else _moved(every, since, as_of)}
 
     def changes(self, as_of: datetime, dataset: str | None = None, most: int = 500) -> Row:
         """Past figures that the source changed, newest first. One printed with fewer digits is not a change."""
@@ -189,8 +199,11 @@ class Tables:
     def companies(self, as_of: datetime) -> Row:
         """What companies filed, by itself and next to the official figures."""
         filings = self.feed.beside
-        if not filings:
-            return {"results": [], "beside_official": [], "beside_fuel_use": []}
+        if not filings:  # the feed's own figures are the companies'
+            own = [{"measure": self.titles[e["dataset"]], "unit": e["unit"], "quarters_add_up": None, **_shown(e)}
+                   for e in latest_versions(self._figures(self.feed, as_of)) if e["company"]]
+            own.sort(key=lambda row: "(" in row["unit"])  # a company's conversion comes after its own currency
+            return {"results": own, "beside_official": [], "beside_fuel_use": []}
         official, filed = self._figures(self.feed, as_of), self._figures(filings, as_of)
         adds_up = [row["Quarters add up"] for row in result_rows(filed)]
         results = [{"measure": e["dataset"].replace("_", " "), "unit": e["unit"], "quarters_add_up": says, **_shown(e)}

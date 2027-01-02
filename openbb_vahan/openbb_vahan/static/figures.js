@@ -249,6 +249,17 @@ export function everyoneOf(tables, kind, period, now) {
   })).filter((group) => group.items.length)
 }
 
+// The groups of the list, the picked one's first. Companies of its group with no figure for the picked period, such as
+// those with another year-end, keep their own latest period. own: the group as it stood in the picked period.
+export function listedOf(own, groups) {
+  const isOwn = (group) => group.unit === own.unit && group.standard === own.standard
+  const everyone = groups.find(isOwn)?.items ?? []
+  const names = new Set(everyone.map((row) => row.item))
+  const picked = new Map(own.items.map((row) => [row.item, row]))
+  const items = [...own.items.filter((row) => !names.has(row.item)), ...everyone.map((row) => picked.get(row.item) ?? row)]
+  return [{ ...own, items }, ...groups.filter((group) => !isOwn(group))]
+}
+
 // An item's name where the accounting standard is already said.
 export const plainName = ({ item, standard }, names) => itemName(standard ? item.replace(`, ${standard}`, '') : item, names)
 

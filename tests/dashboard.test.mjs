@@ -818,6 +818,30 @@ test('the list of companies gives each one its own latest finished period, and t
     [['IFRS', 'dollars', [['A', '2025-26', 5], ['OLD', '2022-23', 7]]], ['US GAAP', 'dollars', [['PEER', '2025-09 to 2026-08', 9]]]])
 })
 
+test('the list keeps every company of the picked one’s group, also those with another year-end', () => {
+  const own = { standard: 'US GAAP', unit: 'dollars', items: [{ item: 'ACN', period: '2025-09 to 2026-08', value: 74 }] }
+  const groups = [
+    { standard: 'US GAAP', unit: 'dollars', items: [{ item: 'BIG', period: '2025-26', value: 90 }, { item: 'ACN', period: '2025-09 to 2026-08', value: 74 }, { item: 'CTSH', period: '2025-01 to 2025-12', value: 21 }] },
+    { standard: 'IFRS', unit: 'dollars', items: [{ item: 'INFY', period: '2025-26', value: 20 }] },
+  ]
+  const names = (found) => found.map((group) => [group.standard, group.items.map((row) => row.item)])
+  assert.deepEqual(names(figures.listedOf(own, groups)), [['US GAAP', ['BIG', 'ACN', 'CTSH']], ['IFRS', ['INFY']]])
+})
+
+test('the list shows the picked period, also where it is not over and so in no group yet', () => {
+  const row = { item: 'A', period: '2026-27', value: 1, share: 0.5 }
+  const listed = (items) => figures.listedOf({ standard: 'IFRS', unit: 'dollars', items: [row] }, items.length ? [{ standard: 'IFRS', unit: 'dollars', items }] : [])[0].items
+  assert.deepEqual(listed([{ item: 'B', period: '2025-26', value: 2 }]).map((r) => r.item), ['A', 'B'])
+  assert.equal(listed([{ item: 'A', period: '2026-27', value: 1 }])[0], row)
+  assert.deepEqual(listed([]), [row])
+})
+
+test('a group of the same accounting standard in another unit stays apart', () => {
+  const own = { standard: 'IFRS', unit: 'dollars', items: [{ item: 'A' }] }
+  const found = figures.listedOf(own, [{ standard: 'IFRS', unit: 'rupees', items: [{ item: 'B' }] }])
+  assert.deepEqual(found.map((group) => [group.unit, group.items.length]), [['dollars', 1], ['rupees', 1]])
+})
+
 test('a name in a group of one accounting standard does not repeat it', () => {
   assert.equal(figures.plainName({ item: 'Overseas peer: EPAM, US GAAP', standard: 'US GAAP' }, {}), 'Overseas peer: EPAM')
   assert.equal(figures.plainName({ item: 'HSD' }, ppac.items), 'Diesel (HSD)')

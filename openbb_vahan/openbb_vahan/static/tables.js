@@ -3,7 +3,7 @@ import { boxes, cell, twoYears } from './desk.js'
 import { h } from './dom.js'
 import { feed } from './feed.js'
 import {
-  alike, columnsOf, comparedOf, everyoneOf, exact, growthIn, headlineName, headlinePick, isOver, itemName, itemsOf, kindsOf, lineOf, monthsOf, periodName, pickedOf, plainName,
+  alike, columnsOf, comparedOf, everyoneOf, exact, growthIn, headlineName, headlinePick, isOver, itemName, itemsOf, kindsOf, lineOf, listedOf, monthsOf, periodName, pickedOf, plainName,
   promiseStatus, shortPeriod, standingOf, standoutsOf, tableOf, totalOf, wantedOf,
 } from './figures.js'
 import { dayName, growthByMonth, percent, points, shortDay, signed, YEAR } from './logic.js'
@@ -206,7 +206,7 @@ function mixPanel(box, { kind, period }, { rows, items }, onpick) {
 }
 
 // Says why a panel holds one thing only, so that it does not look broken.
-const alone = (items) => items.length === 1 && note(`${plain(items[0])} is the only one here with this unit${items[0].standard ? ' and accounting standard' : ''}, so there is nothing to set beside it. Pick another in the list below.`)
+const alone = (items) => items.length === 1 && note(`Nothing else shown here has the same ${items[0].standard ? 'period, unit and accounting standard' : 'period and unit'}, so there is nothing to set beside ${plain(items[0])}. Pick another in the list below.`)
 
 function mapPanel(box, { kind, period, item, figures, unit }, items, onpick) {
   const below = items.filter((row) => row.value <= 0)
@@ -273,10 +273,9 @@ function movesPanel(box, { since, figures }, { seen, onseen, onpick }) {
 
 function listPanel(box, view, items, { order, onorder, onpick, starred, onstar }, keep) {
   const { kind, period, item, unit, figures, more } = view
-  const first = items[0]?.standard
-  const own = { standard: first, unit, items: items.map((row) => ({ ...row, period, period_type: kind })) }
+  const own = { standard: items[0]?.standard, unit, items: items.map((row) => ({ ...row, period, period_type: kind })) }
   const tables = [{ unit, rows: figures.rows }, ...more.map((other) => ({ unit: other.unit, rows: other.rows }))]
-  const groups = feed.lists_all_units ? [own, ...everyoneOf(tables, kind, period, view.now).filter((group) => group.unit !== unit || group.standard !== first)] : [own]
+  const groups = feed.lists_all_units ? listedOf(own, everyoneOf(tables, kind, period, view.now)) : [own]
   const kept = groups.map((group) => ({ ...group, items: group.items.filter(keep) })).filter((group) => group.items.length)
   const shares = items.some((row) => row.share != null)
   const sorts = { item: [feed.item_word ?? 'Item', ''], value: ['Figure', 'num'], on_year: ['On last year', 'num'], on_previous: ['On the one before', 'num'], ...(shares && { share: ['Share', 'num'], share_gained: ['Share gained', 'num'] }) }
